@@ -55,6 +55,32 @@ pub enum Error {
     /// Il sistema di logging non può essere inizializzato.
     #[error("inizializzazione del logging fallita: {0}")]
     Logging(String),
+
+    /// Input non valido ricevuto dall'esterno (UI, file di configurazione).
+    #[error("{message}")]
+    Invalid {
+        /// Codice stabile, inoltrato alla UI (es. `WORKSPACE_ROOT_INVALID`).
+        code: &'static str,
+        /// Messaggio leggibile.
+        message: String,
+    },
+
+    /// L'elemento richiesto non esiste.
+    #[error("{message}")]
+    NotFound {
+        /// Codice stabile, inoltrato alla UI (es. `NODE_NOT_FOUND`).
+        code: &'static str,
+        /// Messaggio leggibile.
+        message: String,
+    },
+
+    /// Serializzazione JSON fallita (cache della scansione).
+    #[error("serializzazione fallita: {0}")]
+    Serialization(#[from] serde_json::Error),
+
+    /// Il watcher del filesystem non può essere avviato.
+    #[error("watcher del filesystem non disponibile: {0}")]
+    Watcher(String),
 }
 
 impl Error {
@@ -63,6 +89,36 @@ impl Error {
         Self::Io {
             path: path.into(),
             source,
+        }
+    }
+
+    /// Costruisce un [`Error::Invalid`].
+    pub fn invalid(code: &'static str, message: impl Into<String>) -> Self {
+        Self::Invalid {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// Costruisce un [`Error::NotFound`].
+    pub fn not_found(code: &'static str, message: impl Into<String>) -> Self {
+        Self::NotFound {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// Codice stabile dell'errore, da inoltrare alla UI (§8.3).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Invalid { code, .. } | Self::NotFound { code, .. } => code,
+            Self::Database(_)
+            | Self::Migration { .. }
+            | Self::SchemaTooNew { .. }
+            | Self::Serialization(_) => "INTERNAL_DB",
+            Self::Io { .. } => "INTERNAL_IO",
+            Self::HomeDirNotFound | Self::Logging(_) => "INTERNAL_INIT",
+            Self::Watcher(_) => "INTERNAL_WATCHER",
         }
     }
 }
