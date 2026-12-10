@@ -106,10 +106,10 @@ pub fn read_config(dir: &Path) -> Option<ConfigFile> {
 /// Il messaggio dell'errore di sintassi o di tipo.
 pub fn parse_config(text: &str) -> Result<ArchimedeConfig, String> {
     let config: ArchimedeConfig = toml::from_str(text).map_err(|e| e.to_string())?;
-    if let Some(name) = config.project.as_ref().and_then(|p| p.name.as_deref()) {
-        if name.trim().is_empty() {
-            return Err("[project] name non può essere vuoto".to_owned());
-        }
+    if let Some(name) = config.project.as_ref().and_then(|p| p.name.as_deref())
+        && name.trim().is_empty()
+    {
+        return Err("[project] name non può essere vuoto".to_owned());
     }
     Ok(config)
 }

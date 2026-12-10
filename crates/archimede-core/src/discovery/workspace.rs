@@ -368,10 +368,10 @@ impl Workspace {
     }
 
     fn restart_watcher(&self) {
-        if self.is_watching() {
-            if let Err(err) = self.start_watching() {
-                tracing::warn!(%err, "riavvio del watcher fallito");
-            }
+        if self.is_watching()
+            && let Err(err) = self.start_watching()
+        {
+            tracing::warn!(%err, "riavvio del watcher fallito");
         }
     }
 
@@ -1060,7 +1060,7 @@ pub fn plan_changes(
                 continue;
             }
             let rel = &key[repo.key.len()..];
-            if components(rel).any(|c| scan::is_default_excluded(c)) {
+            if components(rel).any(scan::is_default_excluded) {
                 continue;
             }
             let name = pathkey::file_name(path);

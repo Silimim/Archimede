@@ -334,10 +334,10 @@ pub fn build_tree(
             .or_else(|| {
                 project_config.and_then(|c| find_service_config(c, &[&name, &folder_name], false))
             });
-        if let Some((file, config)) = service_config {
-            if config.declares_target() {
-                targets = vec![config_target(&name, file, config)];
-            }
+        if let Some((file, config)) = service_config
+            && config.declares_target()
+        {
+            targets = vec![config_target(&name, file, config)];
         }
 
         if let Some(custom) = service_overrides
@@ -396,7 +396,7 @@ pub fn build_tree(
     let mut projects = Vec::with_capacity(project_keys.len());
     for key in project_keys {
         let mut services = services_by_project.remove(&key).unwrap_or_default();
-        services.sort_by(|a, b| sort_key(&a.name, &a.id).cmp(&sort_key(&b.name, &b.id)));
+        services.sort_by_key(|s| sort_key(&s.name, &s.id));
 
         let mut own_reasons = Vec::new();
         let (mut name, mut name_source, origin, anchor_path, mut registry) =
@@ -494,7 +494,7 @@ pub fn build_tree(
             health,
         });
     }
-    projects.sort_by(|a, b| sort_key(&a.name, &a.id).cmp(&sort_key(&b.name, &b.id)));
+    projects.sort_by_key(|p| sort_key(&p.name, &p.id));
 
     // 6. Gruppi.
     let mut group_records = overrides.groups.clone();
