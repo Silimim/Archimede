@@ -26,11 +26,18 @@ pub struct Migration {
 }
 
 /// Elenco ordinato delle migrazioni dell'applicazione.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "init",
-    sql: include_str!("sql/0001_init.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "init",
+        sql: include_str!("sql/0001_init.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "workspace",
+        sql: include_str!("sql/0002_workspace.sql"),
+    },
+];
 
 /// Esito di [`migrate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,7 +217,18 @@ mod tests {
         assert_eq!(outcome.from, 0);
         assert_eq!(outcome.to, latest_version());
         assert_eq!(outcome.applied, MIGRATIONS.len());
-        assert!(table_exists(&conn, "app_meta"));
+        for table in [
+            "app_meta",
+            "workspace_roots",
+            "groups",
+            "manual_projects",
+            "project_overrides",
+            "service_overrides",
+            "exclusions",
+            "scan_cache",
+        ] {
+            assert!(table_exists(&conn, table), "tabella {table} mancante");
+        }
 
         let recorded: Vec<(u32, String)> = conn
             .prepare("SELECT version, name FROM schema_migrations ORDER BY version")

@@ -7,6 +7,10 @@
 pub mod config;
 pub mod docker;
 pub mod grouping;
+pub mod watcher;
+pub mod workspace;
+
+pub use workspace::{EventSink, Workspace};
 pub mod pathkey;
 pub mod scan;
 

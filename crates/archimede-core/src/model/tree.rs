@@ -182,7 +182,8 @@ pub struct WorkspaceTree {
     pub groups: Vec<GroupNode>,
     /// Progetti, in ordine di nome.
     pub projects: Vec<ProjectNode>,
-    /// Override che non corrispondono più a nulla (da rivedere in Impostazioni).
+    /// Override ed esclusioni che non corrispondono più a nulla (da rivedere in
+    /// Impostazioni).
     pub orphan_overrides: u32,
 }
 

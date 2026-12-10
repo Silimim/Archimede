@@ -223,27 +223,25 @@ pub fn compose_target(
     })
 }
 
-/// Unisce i target trovati: un Dockerfile già descritto da un servizio compose (stesso
-/// Dockerfile e contesto) compare una volta sola, nella forma più ricca (compose).
+/// Unisce i target trovati. Un Dockerfile già descritto da un servizio compose o da
+/// `archimede.toml` compare una volta sola, nella forma dichiarata: per un Dockerfile
+/// trovato nel repository il contesto (la sua cartella) è solo una stima.
 pub fn merge_targets(targets: Vec<DockerTarget>) -> Vec<DockerTarget> {
-    let mut out: Vec<DockerTarget> = Vec::with_capacity(targets.len());
-    for target in targets {
-        let same = |t: &DockerTarget| {
-            pathkey::names_equal(&t.dockerfile, &target.dockerfile)
-                && pathkey::names_equal(&t.context, &target.context)
-        };
-        match out.iter().position(same) {
-            Some(i) => {
-                let existing_is_plain = matches!(out[i].source, DockerTargetSource::Dockerfile);
-                let new_is_plain = matches!(target.source, DockerTargetSource::Dockerfile);
-                if existing_is_plain && !new_is_plain {
-                    out[i] = target;
-                } else if !existing_is_plain && !new_is_plain && out[i] != target {
-                    // Due servizi compose diversi sullo stesso Dockerfile: entrambi utili.
-                    out.push(target);
-                }
-            }
-            None => out.push(target),
+    let (plain, declared): (Vec<_>, Vec<_>) = targets
+        .into_iter()
+        .partition(|t| matches!(t.source, DockerTargetSource::Dockerfile));
+    let mut out: Vec<DockerTarget> = Vec::with_capacity(plain.len() + declared.len());
+    for target in declared {
+        if !out.contains(&target) {
+            out.push(target);
+        }
+    }
+    for target in plain {
+        if !out
+            .iter()
+            .any(|t| pathkey::names_equal(&t.dockerfile, &target.dockerfile))
+        {
+            out.push(target);
         }
     }
     out.sort_by(|a, b| a.dockerfile.cmp(&b.dockerfile).then(a.name.cmp(&b.name)));
