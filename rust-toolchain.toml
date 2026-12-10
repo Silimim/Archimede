@@ -1,0 +1,5 @@
+# Toolchain bloccata: stessa versione di rustc/clippy/rustfmt in locale e in CI.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

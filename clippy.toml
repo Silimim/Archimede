@@ -1,0 +1,3 @@
+# Nei test `unwrap`/`expect` sono accettati: un panic è il modo corretto di far fallire un test.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
