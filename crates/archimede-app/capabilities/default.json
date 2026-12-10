@@ -1,7 +1,21 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permessi minimi della finestra principale: solo i comandi di Archimede, nessun accesso diretto a filesystem o shell.",
+  "description": "Permessi minimi della finestra principale: solo i comandi di Archimede, nessun accesso diretto a filesystem, shell, dialog o opener (usati solo dal lato Rust) ed eventi del core.",
   "windows": ["main"],
-  "permissions": ["allow-app-info"]
+  "permissions": [
+    "core:event:default",
+    "allow-app-info",
+    "allow-list-roots",
+    "allow-pick-root-folder",
+    "allow-add-root",
+    "allow-update-root",
+    "allow-remove-root",
+    "allow-get-tree",
+    "allow-rescan",
+    "allow-apply-override",
+    "allow-list-overrides",
+    "allow-remove-override",
+    "allow-open-on-github"
+  ]
 }

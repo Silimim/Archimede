@@ -34,6 +34,7 @@ yaml-rust2 = { version = "0.13.2", default-features = false }
 tauri = { version = "2.13.0", features = [] }
 tauri-build = { version = "2.8.0", features = [] }
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-opener = "2.7.3"
 specta = { version = "=2.0.0-rc.29", features = ["derive"] }
 specta-typescript = "=0.0.16"
 tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-overrides"
+description = "Enables the list_overrides command without any pre-configured scope."
+commands.allow = ["list_overrides"]
+
+[[permission]]
+identifier = "deny-list-overrides"
+description = "Denies the list_overrides command without any pre-configured scope."
+commands.deny = ["list_overrides"]

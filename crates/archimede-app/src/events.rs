@@ -1,0 +1,15 @@
+//! Eventi verso la UI (§11.3): la UI non fa polling, reagisce ai cambiamenti.
+
+use archimede_core::model::{HealthChange, TreeChange};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+/// La struttura dell'albero del workspace è cambiata: la UI rilegge l'albero.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "tree_changed")]
+pub struct TreeChanged(pub TreeChange);
+
+/// È cambiato solo lo stato di alcuni nodi: la UI li aggiorna sul posto.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "node_health_changed")]
+pub struct NodeHealthChanged(pub HealthChange);

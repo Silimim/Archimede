@@ -9,6 +9,40 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	/** Restituisce versione, sistema operativo e percorsi dei dati. */
 	appInfo: (options?: InvokeOptions) => typedError<AppInfo, CommandError>(__TAURI_INVOKE("app_info", undefined, options)),
+	/** Radici del workspace. */
+	listRoots: (options?: InvokeOptions) => typedError<WorkspaceRoot[], CommandError>(__TAURI_INVOKE("list_roots", undefined, options)),
+	/**
+	 * Apre il selettore di cartelle del sistema e restituisce la cartella scelta (`null`
+	 * se l'utente annulla). Non aggiunge nulla: la UI chiama poi `add_root`.
+	 */
+	pickRootFolder: (options?: InvokeOptions) => typedError<string | null, CommandError>(__TAURI_INVOKE("pick_root_folder", undefined, options)),
+	/** Aggiunge una radice del workspace e la scansiona. */
+	addRoot: (path: string, options: ScanOptions | null, _options?: InvokeOptions) => typedError<WorkspaceTree_Serialize, CommandError>(__TAURI_INVOKE("add_root", { path, options }, _options)),
+	/** Cambia le opzioni di scansione di una radice e la riscansiona. */
+	updateRoot: (id: number, options: ScanOptions, _options?: InvokeOptions) => typedError<WorkspaceTree_Serialize, CommandError>(__TAURI_INVOKE("update_root", { id, options }, _options)),
+	/** Rimuove una radice del workspace (gli override restano, eventualmente orfani). */
+	removeRoot: (id: number, options?: InvokeOptions) => typedError<WorkspaceTree_Serialize, CommandError>(__TAURI_INVOKE("remove_root", { id }, options)),
+	/** Albero corrente del workspace (all'avvio: dalla cache, in attesa della scansione). */
+	getTree: (options?: InvokeOptions) => typedError<WorkspaceTree_Serialize, CommandError>(__TAURI_INVOKE("get_tree", undefined, options)),
+	/** Scansione completa di tutte le radici. */
+	rescan: (options?: InvokeOptions) => typedError<WorkspaceTree_Serialize, CommandError>(__TAURI_INVOKE("rescan", undefined, options)),
+	/** Applica un override dell'utente (rinomina, unisci, dividi, sposta, escludi, gruppi). */
+	applyOverride: (action: OverrideAction_Deserialize, options?: InvokeOptions) => typedError<OverrideOutcome_Serialize, CommandError>(__TAURI_INVOKE("apply_override", { action }, options)),
+	/** Tutti gli override, con quelli orfani segnalati. */
+	listOverrides: (options?: InvokeOptions) => typedError<OverridesView_Serialize, CommandError>(__TAURI_INVOKE("list_overrides", undefined, options)),
+	/** Rimuove un override (pulizia degli orfani o annullamento). */
+	removeOverride: (target: OverrideTarget, options?: InvokeOptions) => typedError<WorkspaceTree_Serialize, CommandError>(__TAURI_INVOKE("remove_override", { target }, options)),
+	/**
+	 * Apre la pagina GitHub di un servizio (del branch corrente se `branch`) nel browser
+	 * predefinito. L'URL è ricavato dal remote del repository, mai passato dalla UI.
+	 */
+	openOnGithub: (serviceId: string, branch: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("open_on_github", { serviceId, branch }, options)),
+};
+
+/** Events */
+export const events = {
+	nodeHealthChanged: makeEvent<NodeHealthChanged_Serialize, NodeHealthChanged_Deserialize>("node_health_changed"),
+	treeChanged: makeEvent<TreeChanged, TreeChanged>("tree_changed"),
 };
 
 /** Built-in Tauri events */
@@ -66,12 +100,927 @@ export type AppInfo = {
 	schemaVersion: number,
 };
 
+/**  Argomento di build (`--build-arg`). */
+export type BuildArg = BuildArg_Serialize | BuildArg_Deserialize;
+
+/**  Argomento di build (`--build-arg`). */
+export type BuildArg_Deserialize = {
+	/**  Nome. */
+	name: string,
+	/**  Valore, assente se ereditato dall'ambiente. */
+	value?: string | null,
+};
+
+/**  Argomento di build (`--build-arg`). */
+export type BuildArg_Serialize = {
+	/**  Nome. */
+	name: string,
+	/**  Valore, assente se ereditato dall'ambiente. */
+	value: string | null,
+};
+
 /**  Errore restituito da un comando alla UI. */
 export type CommandError = {
 	/**  Codice stabile (es. `INTERNAL_INIT`), vedi la tassonomia in §8.3. */
 	code: string,
 	/**  Messaggio leggibile. */
 	message: string,
+};
+
+/**
+ *  Un'immagine Docker costruibile dal servizio.
+ * 
+ *  I percorsi sono relativi alla radice del repository, con separatore `/` (`.` è la
+ *  radice stessa).
+ */
+export type DockerTarget = DockerTarget_Serialize | DockerTarget_Deserialize;
+
+/**  Origine di un [`DockerTarget`]. */
+export type DockerTargetSource = 
+/**  Un Dockerfile trovato nel repository. */
+{ kind: "dockerfile" } | 
+/**  Un servizio di un file compose con `build:`. */
+{ kind: "compose"; 
+/**  Percorso del file compose. */
+file: string; 
+/**  Nome del servizio nel file compose. */
+service: string } | 
+/**  Dichiarato in `archimede.toml`. */
+{ kind: "config"; 
+/**  Percorso del file `archimede.toml`. */
+file: string };
+
+/**
+ *  Un'immagine Docker costruibile dal servizio.
+ * 
+ *  I percorsi sono relativi alla radice del repository, con separatore `/` (`.` è la
+ *  radice stessa).
+ */
+export type DockerTarget_Deserialize = {
+	/**  Nome del target (servizio compose, variante del Dockerfile o cartella). */
+	name: string,
+	/**  Dockerfile, relativo al repository. */
+	dockerfile: string,
+	/**  Contesto di build, relativo al repository. */
+	context: string,
+	/**  Nome dell'immagine, se dichiarato (compose `image:` o `archimede.toml`). */
+	image?: string | null,
+	/**  Argomenti di build dichiarati. */
+	buildArgs: BuildArg_Deserialize[],
+	/**  Piattaforme dichiarate (es. `linux/amd64`). */
+	platforms: string[],
+	/**  Da dove proviene il target. */
+	source: DockerTargetSource,
+};
+
+/**
+ *  Un'immagine Docker costruibile dal servizio.
+ * 
+ *  I percorsi sono relativi alla radice del repository, con separatore `/` (`.` è la
+ *  radice stessa).
+ */
+export type DockerTarget_Serialize = {
+	/**  Nome del target (servizio compose, variante del Dockerfile o cartella). */
+	name: string,
+	/**  Dockerfile, relativo al repository. */
+	dockerfile: string,
+	/**  Contesto di build, relativo al repository. */
+	context: string,
+	/**  Nome dell'immagine, se dichiarato (compose `image:` o `archimede.toml`). */
+	image: string | null,
+	/**  Argomenti di build dichiarati. */
+	buildArgs: BuildArg_Serialize[],
+	/**  Piattaforme dichiarate (es. `linux/amd64`). */
+	platforms: string[],
+	/**  Da dove proviene il target. */
+	source: DockerTargetSource,
+};
+
+/**  Esclusione, come mostrata in Impostazioni. */
+export type ExclusionView = ExclusionView_Serialize | ExclusionView_Deserialize;
+
+/**  Esclusione, come mostrata in Impostazioni. */
+export type ExclusionView_Deserialize = {
+	/**  Percorso. */
+	path: string,
+	/**  Path normalizzato. */
+	pathKey: string,
+	/**  Motivo per cui l'esclusione è orfana. */
+	orphan?: OrphanReason | null,
+};
+
+/**  Esclusione, come mostrata in Impostazioni. */
+export type ExclusionView_Serialize = {
+	/**  Percorso. */
+	path: string,
+	/**  Path normalizzato. */
+	pathKey: string,
+	/**  Motivo per cui l'esclusione è orfana. */
+	orphan: OrphanReason | null,
+};
+
+/**  Stato git di un repository, letto con gix senza processi esterni e senza fetch. */
+export type GitStatus = GitStatus_Serialize | GitStatus_Deserialize;
+
+/**  Stato git di un repository, letto con gix senza processi esterni e senza fetch. */
+export type GitStatus_Deserialize = {
+	/**  Branch corrente (nome breve), assente se HEAD è staccato. */
+	branch?: string | null,
+	/**  Commit di HEAD (esadecimale completo), assente in un repo senza commit. */
+	head?: string | null,
+	/**  HEAD punta direttamente a un commit. */
+	detached: boolean,
+	/**  Il branch corrente non ha ancora commit. */
+	unborn: boolean,
+	/**  Modifiche non committate su file tracciati (i file non tracciati non contano). */
+	dirty: boolean,
+	/**  Branch upstream (es. `origin/main`), se configurato e presente in locale. */
+	upstream?: string | null,
+	/**  Commit locali non presenti sull'upstream (dati locali, senza fetch). */
+	ahead?: number | null,
+	/**  Commit dell'upstream non presenti in locale (dati locali, senza fetch). */
+	behind?: number | null,
+	/**  URL del remote `origin`, senza eventuali credenziali. */
+	remoteUrl?: string | null,
+	/**  Repository GitHub ricavato dal remote. */
+	github?: GithubRepo_Deserialize | null,
+	/**  Il servizio è un worktree collegato (`.git` è un file). */
+	linkedWorktree: boolean,
+	/**  Letture parziali fallite (es. dirty non calcolabile): lo stato resta utilizzabile. */
+	warnings: string[],
+};
+
+/**  Stato git di un repository, letto con gix senza processi esterni e senza fetch. */
+export type GitStatus_Serialize = {
+	/**  Branch corrente (nome breve), assente se HEAD è staccato. */
+	branch: string | null,
+	/**  Commit di HEAD (esadecimale completo), assente in un repo senza commit. */
+	head: string | null,
+	/**  HEAD punta direttamente a un commit. */
+	detached: boolean,
+	/**  Il branch corrente non ha ancora commit. */
+	unborn: boolean,
+	/**  Modifiche non committate su file tracciati (i file non tracciati non contano). */
+	dirty: boolean,
+	/**  Branch upstream (es. `origin/main`), se configurato e presente in locale. */
+	upstream: string | null,
+	/**  Commit locali non presenti sull'upstream (dati locali, senza fetch). */
+	ahead: number | null,
+	/**  Commit dell'upstream non presenti in locale (dati locali, senza fetch). */
+	behind: number | null,
+	/**  URL del remote `origin`, senza eventuali credenziali. */
+	remoteUrl: string | null,
+	/**  Repository GitHub ricavato dal remote. */
+	github: GithubRepo_Serialize | null,
+	/**  Il servizio è un worktree collegato (`.git` è un file). */
+	linkedWorktree: boolean,
+	/**  Letture parziali fallite (es. dirty non calcolabile): lo stato resta utilizzabile. */
+	warnings: string[],
+};
+
+/**  Repository GitHub con i link "apri su GitHub". */
+export type GithubRepo = GithubRepo_Serialize | GithubRepo_Deserialize;
+
+/**  Repository GitHub con i link "apri su GitHub". */
+export type GithubRepo_Deserialize = {
+	/**  Proprietario (utente o organizzazione). */
+	owner: string,
+	/**  Nome del repository. */
+	repo: string,
+	/**  Pagina del repository. */
+	url: string,
+	/**  Pagina del branch corrente, se c'è un branch. */
+	branchUrl?: string | null,
+};
+
+/**  Repository GitHub con i link "apri su GitHub". */
+export type GithubRepo_Serialize = {
+	/**  Proprietario (utente o organizzazione). */
+	owner: string,
+	/**  Nome del repository. */
+	repo: string,
+	/**  Pagina del repository. */
+	url: string,
+	/**  Pagina del branch corrente, se c'è un branch. */
+	branchUrl: string | null,
+};
+
+/**  Gruppo creato dall'utente. */
+export type GroupNode = GroupNode_Serialize | GroupNode_Deserialize;
+
+/**  Gruppo creato dall'utente. */
+export type GroupNode_Deserialize = {
+	/**  Identificativo (`group:<n>`). */
+	id: string,
+	/**  Nome. */
+	name: string,
+	/**  Colore (`#rrggbb`). */
+	color?: string | null,
+	/**  Ordine di visualizzazione. */
+	order: number,
+	/**  Progetti del gruppo, in ordine di nome. */
+	projectIds: string[],
+	/**  Stato aggregato dei progetti. */
+	health: HealthSummary,
+};
+
+/**  Gruppo creato dall'utente. */
+export type GroupNode_Serialize = {
+	/**  Identificativo (`group:<n>`). */
+	id: string,
+	/**  Nome. */
+	name: string,
+	/**  Colore (`#rrggbb`). */
+	color: string | null,
+	/**  Ordine di visualizzazione. */
+	order: number,
+	/**  Progetti del gruppo, in ordine di nome. */
+	projectIds: string[],
+	/**  Stato aggregato dei progetti. */
+	health: HealthSummary,
+};
+
+/**  Stato di salute di un nodo. */
+export type Health = 
+/**  Mai verificato (es. appena scoperto, letto dalla cache senza stato git). */
+"unknown" | 
+/**  Nessun problema noto. */
+"idle" | 
+/**  Operazione in corso. */
+"running" | 
+/**  Attenzione, non bloccante (modifiche non committate, branch indietro…). */
+"warning" | 
+/**  Ultima operazione fallita. */
+"error" | 
+/**  AI al lavoro sull'errore. */
+"analyzing";
+
+/**  Solo lo stato di alcuni nodi è cambiato (la struttura è invariata). */
+export type HealthChange = HealthChange_Serialize | HealthChange_Deserialize;
+
+/**  Solo lo stato di alcuni nodi è cambiato (la struttura è invariata). */
+export type HealthChange_Deserialize = {
+	/**  Nuova revisione. */
+	revision: number,
+	/**  Servizi aggiornati. */
+	services: ServiceHealthUpdate_Deserialize[],
+	/**  Progetti aggiornati. */
+	projects: NodeHealthUpdate[],
+	/**  Gruppi aggiornati. */
+	groups: NodeHealthUpdate[],
+};
+
+/**  Solo lo stato di alcuni nodi è cambiato (la struttura è invariata). */
+export type HealthChange_Serialize = {
+	/**  Nuova revisione. */
+	revision: number,
+	/**  Servizi aggiornati. */
+	services: ServiceHealthUpdate_Serialize[],
+	/**  Progetti aggiornati. */
+	projects: NodeHealthUpdate[],
+	/**  Gruppi aggiornati. */
+	groups: NodeHealthUpdate[],
+};
+
+/**  Numero di servizi per ciascuno stato (per l'anello segmentato di progetti e gruppi). */
+export type HealthCounts = {
+	/**  Servizi in stato `unknown`. */
+	unknown: number,
+	/**  Servizi in stato `idle`. */
+	idle: number,
+	/**  Servizi in stato `running`. */
+	running: number,
+	/**  Servizi in stato `warning`. */
+	warning: number,
+	/**  Servizi in stato `error`. */
+	error: number,
+	/**  Servizi in stato `analyzing`. */
+	analyzing: number,
+};
+
+/**  Motivo di uno stato diverso da `idle`, mostrato nell'inspector. */
+export type HealthReason = 
+/**  Modifiche non committate su file tracciati. */
+{ kind: "dirty" } | 
+/**  Il branch è indietro rispetto all'upstream (dati locali, senza fetch). */
+{ kind: "behind"; 
+/**  Numero di commit mancanti. */
+commits: number } | 
+/**  Lo stato git non è leggibile. */
+{ kind: "gitUnreadable"; 
+/**  Dettaglio dell'errore. */
+message: string } | 
+/**  Servizi dello stesso progetto su branch diversi. */
+{ kind: "branchMismatch"; 
+/**  Branch presenti, in ordine alfabetico. */
+branches: string[] } | 
+/**  Il file `archimede.toml` non è valido ed è stato ignorato. */
+{ kind: "configInvalid"; 
+/**  Percorso del file. */
+path: string; 
+/**  Dettaglio dell'errore. */
+message: string };
+
+/**  Stato di salute di un nodo con il dettaglio per l'aggregazione. */
+export type HealthSummary = {
+	/**  Stato complessivo (il peggiore tra i discendenti e i motivi propri del nodo). */
+	state: Health,
+	/**  Servizi discendenti per stato (per un servizio: sé stesso). */
+	counts: HealthCounts,
+	/**  Motivi propri del nodo (non quelli dei discendenti). */
+	reasons: HealthReason[],
+};
+
+/**
+ *  Da dove viene il nome visualizzato di un nodo (precedenza: override > `archimede.toml`
+ *  > rilevamento automatico).
+ */
+export type NameSource = 
+/**  Nome della cartella. */
+"folder" | 
+/**  Nome del servizio nel file compose. */
+"compose" | 
+/**  `archimede.toml`. */
+"config" | 
+/**  Scelto dall'utente. */
+"override";
+
+/**  È cambiato solo lo stato di alcuni nodi: la UI li aggiorna sul posto. */
+export type NodeHealthChanged = NodeHealthChanged_Serialize | NodeHealthChanged_Deserialize;
+
+/**  È cambiato solo lo stato di alcuni nodi: la UI li aggiorna sul posto. */
+export type NodeHealthChanged_Deserialize = HealthChange_Deserialize;
+
+/**  È cambiato solo lo stato di alcuni nodi: la UI li aggiorna sul posto. */
+export type NodeHealthChanged_Serialize = HealthChange_Serialize;
+
+/**  Nuovo stato di un progetto o gruppo. */
+export type NodeHealthUpdate = {
+	/**  Nodo. */
+	id: string,
+	/**  Stato di salute aggregato. */
+	health: HealthSummary,
+};
+
+/**  Perché un override non si applica più. */
+export type OrphanReason = 
+/**  Il repository, la cartella o il progetto indicato non esiste più. */
+"path_missing" | 
+/**  Il progetto di destinazione non esiste più. */
+"target_missing";
+
+/**  Un'azione dell'utente sul raggruppamento. */
+export type OverrideAction = OverrideAction_Serialize | OverrideAction_Deserialize;
+
+/**  Un'azione dell'utente sul raggruppamento. */
+export type OverrideAction_Deserialize = 
+/**  Rinomina un progetto (`None` ripristina il nome automatico). */
+{ kind: "renameProject"; 
+/**  Progetto. */
+projectId: string; 
+/**  Nuovo nome. */
+name?: string | null } | 
+/**  Imposta colore e icona di un progetto (`None` li rimuove). */
+{ kind: "setProjectAppearance"; 
+/**  Progetto. */
+projectId: string; 
+/**  Colore `#rrggbb`. */
+color?: string | null; 
+/**  Icona (minuscole, cifre e `-`). */
+icon?: string | null } | 
+/**  Rinomina un servizio (`None` ripristina il nome automatico). */
+{ kind: "renameService"; 
+/**  Servizio. */
+serviceId: string; 
+/**  Nuovo nome. */
+name?: string | null } | 
+/**  Unisce `source` dentro `target`: i servizi di `source` passano a `target`. */
+{ kind: "mergeProjects"; 
+/**  Progetto da unire. */
+sourceId: string; 
+/**  Progetto che riceve i servizi. */
+targetId: string } | 
+/**  Divide un progetto: i servizi indicati passano a un nuovo progetto manuale. */
+{ kind: "splitProject"; 
+/**  Progetto da dividere. */
+projectId: string; 
+/**  Servizi da spostare. */
+serviceIds: string[]; 
+/**  Nome del nuovo progetto. */
+name: string } | 
+/**  Sposta un servizio in un altro progetto (`None` lo riporta al progetto automatico). */
+{ kind: "moveService"; 
+/**  Servizio. */
+serviceId: string; 
+/**  Progetto di destinazione. */
+targetProjectId?: string | null } | 
+/**  Esclude una cartella o un repository dalla scansione. */
+{ kind: "excludePath"; 
+/**  Percorso (dentro una radice del workspace). */
+path: string } | 
+/**  Annulla un'esclusione. */
+{ kind: "includePath"; 
+/**  Percorso escluso in precedenza. */
+path: string } | 
+/**  Crea un progetto manuale vuoto. */
+{ kind: "createProject"; 
+/**  Nome. */
+name: string } | 
+/**  Elimina un progetto manuale: i suoi servizi tornano ai progetti automatici. */
+{ kind: "deleteProject"; 
+/**  Progetto manuale. */
+projectId: string } | 
+/**  Crea un gruppo di progetti. */
+{ kind: "createGroup"; 
+/**  Nome. */
+name: string; 
+/**  Colore `#rrggbb`. */
+color?: string | null } | 
+/**  Modifica un gruppo. */
+{ kind: "updateGroup"; 
+/**  Gruppo. */
+groupId: string; 
+/**  Nome. */
+name: string; 
+/**  Colore `#rrggbb`. */
+color?: string | null; 
+/**  Ordine. */
+order: number } | 
+/**  Elimina un gruppo (i progetti restano, senza gruppo). */
+{ kind: "deleteGroup"; 
+/**  Gruppo. */
+groupId: string } | 
+/**  Assegna un progetto a un gruppo (`None` lo toglie dal gruppo). */
+{ kind: "setProjectGroup"; 
+/**  Progetto. */
+projectId: string; 
+/**  Gruppo. */
+groupId?: string | null };
+
+/**  Un'azione dell'utente sul raggruppamento. */
+export type OverrideAction_Serialize = 
+/**  Rinomina un progetto (`None` ripristina il nome automatico). */
+{ kind: "renameProject"; 
+/**  Progetto. */
+projectId: string; 
+/**  Nuovo nome. */
+name: string | null } | 
+/**  Imposta colore e icona di un progetto (`None` li rimuove). */
+{ kind: "setProjectAppearance"; 
+/**  Progetto. */
+projectId: string; 
+/**  Colore `#rrggbb`. */
+color: string | null; 
+/**  Icona (minuscole, cifre e `-`). */
+icon: string | null } | 
+/**  Rinomina un servizio (`None` ripristina il nome automatico). */
+{ kind: "renameService"; 
+/**  Servizio. */
+serviceId: string; 
+/**  Nuovo nome. */
+name: string | null } | 
+/**  Unisce `source` dentro `target`: i servizi di `source` passano a `target`. */
+{ kind: "mergeProjects"; 
+/**  Progetto da unire. */
+sourceId: string; 
+/**  Progetto che riceve i servizi. */
+targetId: string } | 
+/**  Divide un progetto: i servizi indicati passano a un nuovo progetto manuale. */
+{ kind: "splitProject"; 
+/**  Progetto da dividere. */
+projectId: string; 
+/**  Servizi da spostare. */
+serviceIds: string[]; 
+/**  Nome del nuovo progetto. */
+name: string } | 
+/**  Sposta un servizio in un altro progetto (`None` lo riporta al progetto automatico). */
+{ kind: "moveService"; 
+/**  Servizio. */
+serviceId: string; 
+/**  Progetto di destinazione. */
+targetProjectId: string | null } | 
+/**  Esclude una cartella o un repository dalla scansione. */
+{ kind: "excludePath"; 
+/**  Percorso (dentro una radice del workspace). */
+path: string } | 
+/**  Annulla un'esclusione. */
+{ kind: "includePath"; 
+/**  Percorso escluso in precedenza. */
+path: string } | 
+/**  Crea un progetto manuale vuoto. */
+{ kind: "createProject"; 
+/**  Nome. */
+name: string } | 
+/**  Elimina un progetto manuale: i suoi servizi tornano ai progetti automatici. */
+{ kind: "deleteProject"; 
+/**  Progetto manuale. */
+projectId: string } | 
+/**  Crea un gruppo di progetti. */
+{ kind: "createGroup"; 
+/**  Nome. */
+name: string; 
+/**  Colore `#rrggbb`. */
+color: string | null } | 
+/**  Modifica un gruppo. */
+{ kind: "updateGroup"; 
+/**  Gruppo. */
+groupId: string; 
+/**  Nome. */
+name: string; 
+/**  Colore `#rrggbb`. */
+color: string | null; 
+/**  Ordine. */
+order: number } | 
+/**  Elimina un gruppo (i progetti restano, senza gruppo). */
+{ kind: "deleteGroup"; 
+/**  Gruppo. */
+groupId: string } | 
+/**  Assegna un progetto a un gruppo (`None` lo toglie dal gruppo). */
+{ kind: "setProjectGroup"; 
+/**  Progetto. */
+projectId: string; 
+/**  Gruppo. */
+groupId: string | null };
+
+/**  Esito di un'azione di override. */
+export type OverrideOutcome = OverrideOutcome_Serialize | OverrideOutcome_Deserialize;
+
+/**  Esito di un'azione di override. */
+export type OverrideOutcome_Deserialize = {
+	/**  Albero aggiornato. */
+	tree: WorkspaceTree_Deserialize,
+	/**  Id del nodo creato dall'azione (progetto o gruppo), se ce n'è uno. */
+	createdId?: string | null,
+};
+
+/**  Esito di un'azione di override. */
+export type OverrideOutcome_Serialize = {
+	/**  Albero aggiornato. */
+	tree: WorkspaceTree_Serialize,
+	/**  Id del nodo creato dall'azione (progetto o gruppo), se ce n'è uno. */
+	createdId: string | null,
+};
+
+/**  Override da rimuovere (pulizia degli orfani o annullamento). */
+export type OverrideTarget = 
+/**  Tutti gli override di un progetto (nome, colore, gruppo, unione). */
+{ kind: "project"; 
+/**  Id del progetto. */
+projectKey: string } | 
+/**  Tutti gli override di un servizio (nome, spostamento). */
+{ kind: "service"; 
+/**  Path normalizzato del repository. */
+repoKey: string } | 
+/**  Un'esclusione. */
+{ kind: "exclusion"; 
+/**  Path normalizzato. */
+pathKey: string };
+
+/**  Tutti gli override, con lo stato di ciascuno. */
+export type OverridesView = OverridesView_Serialize | OverridesView_Deserialize;
+
+/**  Tutti gli override, con lo stato di ciascuno. */
+export type OverridesView_Deserialize = {
+	/**  Override dei progetti. */
+	projects: ProjectOverrideView_Deserialize[],
+	/**  Override dei servizi. */
+	services: ServiceOverrideView_Deserialize[],
+	/**  Esclusioni. */
+	exclusions: ExclusionView_Deserialize[],
+};
+
+/**  Tutti gli override, con lo stato di ciascuno. */
+export type OverridesView_Serialize = {
+	/**  Override dei progetti. */
+	projects: ProjectOverrideView_Serialize[],
+	/**  Override dei servizi. */
+	services: ServiceOverrideView_Serialize[],
+	/**  Esclusioni. */
+	exclusions: ExclusionView_Serialize[],
+};
+
+/**  Un progetto: un insieme di servizi trattati come un sistema. */
+export type ProjectNode = ProjectNode_Serialize | ProjectNode_Deserialize;
+
+/**  Un progetto: un insieme di servizi trattati come un sistema. */
+export type ProjectNode_Deserialize = {
+	/**
+	 *  Identificativo stabile: path normalizzato della cartella/repo per i progetti
+	 *  automatici, `manual:<n>` per quelli creati dall'utente.
+	 */
+	id: string,
+	/**  Nome visualizzato. */
+	name: string,
+	/**  Origine del nome. */
+	nameSource: NameSource,
+	/**  Origine del progetto. */
+	origin: ProjectOrigin,
+	/**  Cartella (o repository) da cui nasce il progetto automatico. */
+	anchorPath?: string | null,
+	/**  Gruppo di appartenenza. */
+	groupId?: string | null,
+	/**  Colore scelto dall'utente (`#rrggbb`). */
+	color?: string | null,
+	/**  Icona scelta dall'utente. */
+	icon?: string | null,
+	/**  Registry Docker dichiarato in `archimede.toml`. */
+	registry?: string | null,
+	/**  Servizi, in ordine di nome. */
+	services: ServiceNode_Deserialize[],
+	/**  Stato aggregato. */
+	health: HealthSummary,
+};
+
+/**  Un progetto: un insieme di servizi trattati come un sistema. */
+export type ProjectNode_Serialize = {
+	/**
+	 *  Identificativo stabile: path normalizzato della cartella/repo per i progetti
+	 *  automatici, `manual:<n>` per quelli creati dall'utente.
+	 */
+	id: string,
+	/**  Nome visualizzato. */
+	name: string,
+	/**  Origine del nome. */
+	nameSource: NameSource,
+	/**  Origine del progetto. */
+	origin: ProjectOrigin,
+	/**  Cartella (o repository) da cui nasce il progetto automatico. */
+	anchorPath: string | null,
+	/**  Gruppo di appartenenza. */
+	groupId: string | null,
+	/**  Colore scelto dall'utente (`#rrggbb`). */
+	color: string | null,
+	/**  Icona scelta dall'utente. */
+	icon: string | null,
+	/**  Registry Docker dichiarato in `archimede.toml`. */
+	registry: string | null,
+	/**  Servizi, in ordine di nome. */
+	services: ServiceNode_Serialize[],
+	/**  Stato aggregato. */
+	health: HealthSummary,
+};
+
+/**  Come è nato un progetto. */
+export type ProjectOrigin = 
+/**  R1: cartella con almeno due repository come figli diretti. */
+"auto_folder" | 
+/**  R2: repository da solo nella sua cartella (o direttamente nella radice). */
+"auto_single" | 
+/**  R4: file compose che costruisce più repository della cartella. */
+"auto_compose" | 
+/**  Creato dall'utente. */
+"manual";
+
+/**  Override di un progetto, come mostrato in Impostazioni. */
+export type ProjectOverrideView = ProjectOverrideView_Serialize | ProjectOverrideView_Deserialize;
+
+/**  Override di un progetto, come mostrato in Impostazioni. */
+export type ProjectOverrideView_Deserialize = {
+	/**  Id del progetto. */
+	projectKey: string,
+	/**  Nome scelto. */
+	name?: string | null,
+	/**  Colore. */
+	color?: string | null,
+	/**  Icona. */
+	icon?: string | null,
+	/**  Gruppo. */
+	groupId?: string | null,
+	/**  Progetto in cui è unito. */
+	mergedInto?: string | null,
+	/**  Motivo per cui l'override è orfano. */
+	orphan?: OrphanReason | null,
+};
+
+/**  Override di un progetto, come mostrato in Impostazioni. */
+export type ProjectOverrideView_Serialize = {
+	/**  Id del progetto. */
+	projectKey: string,
+	/**  Nome scelto. */
+	name: string | null,
+	/**  Colore. */
+	color: string | null,
+	/**  Icona. */
+	icon: string | null,
+	/**  Gruppo. */
+	groupId: string | null,
+	/**  Progetto in cui è unito. */
+	mergedInto: string | null,
+	/**  Motivo per cui l'override è orfano. */
+	orphan: OrphanReason | null,
+};
+
+/**  Una radice nell'albero, con l'esito dell'ultima scansione. */
+export type RootNode = {
+	/**  Configurazione della radice. */
+	root: WorkspaceRoot,
+	/**  Repository trovati. */
+	repoCount: number,
+	/**  Problemi della scansione (radice mancante, cartelle illeggibili…). */
+	warnings: string[],
+};
+
+/**  Opzioni di scansione di una radice del workspace. */
+export type ScanOptions = {
+	/**  Profondità massima delle cartelle visitate (la radice è a profondità 0). */
+	maxDepth: number,
+	/**
+	 *  Pattern glob da escludere, oltre a quelli predefiniti (confrontati con il nome
+	 *  della cartella e con il percorso relativo alla radice, es. `archivio/*`).
+	 */
+	excludePatterns: string[],
+	/**  Cerca repository annidati dentro altri repository. */
+	nestedRepos: boolean,
+};
+
+/**  Nuovo stato di un servizio. */
+export type ServiceHealthUpdate = ServiceHealthUpdate_Serialize | ServiceHealthUpdate_Deserialize;
+
+/**  Nuovo stato di un servizio. */
+export type ServiceHealthUpdate_Deserialize = {
+	/**  Servizio. */
+	id: string,
+	/**  Stato git. */
+	git?: GitStatus_Deserialize | null,
+	/**  Errore di lettura git. */
+	gitError?: string | null,
+	/**  Stato di salute. */
+	health: HealthSummary,
+};
+
+/**  Nuovo stato di un servizio. */
+export type ServiceHealthUpdate_Serialize = {
+	/**  Servizio. */
+	id: string,
+	/**  Stato git. */
+	git: GitStatus_Serialize | null,
+	/**  Errore di lettura git. */
+	gitError: string | null,
+	/**  Stato di salute. */
+	health: HealthSummary,
+};
+
+/**  Un servizio: un repository git. */
+export type ServiceNode = ServiceNode_Serialize | ServiceNode_Deserialize;
+
+/**  Un servizio: un repository git. */
+export type ServiceNode_Deserialize = {
+	/**  Identificativo stabile: path normalizzato del repository. */
+	id: string,
+	/**  Percorso del repository. */
+	path: string,
+	/**  Nome visualizzato. */
+	name: string,
+	/**  Origine del nome. */
+	nameSource: NameSource,
+	/**  Radice del workspace in cui è stato trovato. */
+	rootId: number,
+	/**  Progetto in cui lo metterebbe il solo rilevamento automatico. */
+	autoProjectId: string,
+	/**  Spostato dall'utente in un altro progetto (o arrivato con un'unione). */
+	relocated: boolean,
+	/**  Stato git, se letto. */
+	git?: GitStatus_Deserialize | null,
+	/**  Errore di lettura dello stato git. */
+	gitError?: string | null,
+	/**  Immagini costruibili. */
+	dockerTargets: DockerTarget_Deserialize[],
+	/**  Stato di salute. */
+	health: HealthSummary,
+};
+
+/**  Un servizio: un repository git. */
+export type ServiceNode_Serialize = {
+	/**  Identificativo stabile: path normalizzato del repository. */
+	id: string,
+	/**  Percorso del repository. */
+	path: string,
+	/**  Nome visualizzato. */
+	name: string,
+	/**  Origine del nome. */
+	nameSource: NameSource,
+	/**  Radice del workspace in cui è stato trovato. */
+	rootId: number,
+	/**  Progetto in cui lo metterebbe il solo rilevamento automatico. */
+	autoProjectId: string,
+	/**  Spostato dall'utente in un altro progetto (o arrivato con un'unione). */
+	relocated: boolean,
+	/**  Stato git, se letto. */
+	git: GitStatus_Serialize | null,
+	/**  Errore di lettura dello stato git. */
+	gitError: string | null,
+	/**  Immagini costruibili. */
+	dockerTargets: DockerTarget_Serialize[],
+	/**  Stato di salute. */
+	health: HealthSummary,
+};
+
+/**  Override di un servizio, come mostrato in Impostazioni. */
+export type ServiceOverrideView = ServiceOverrideView_Serialize | ServiceOverrideView_Deserialize;
+
+/**  Override di un servizio, come mostrato in Impostazioni. */
+export type ServiceOverrideView_Deserialize = {
+	/**  Path normalizzato del repository. */
+	repoKey: string,
+	/**  Progetto di destinazione. */
+	projectKey?: string | null,
+	/**  Nome scelto. */
+	name?: string | null,
+	/**  Motivo per cui l'override è orfano. */
+	orphan?: OrphanReason | null,
+};
+
+/**  Override di un servizio, come mostrato in Impostazioni. */
+export type ServiceOverrideView_Serialize = {
+	/**  Path normalizzato del repository. */
+	repoKey: string,
+	/**  Progetto di destinazione. */
+	projectKey: string | null,
+	/**  Nome scelto. */
+	name: string | null,
+	/**  Motivo per cui l'override è orfano. */
+	orphan: OrphanReason | null,
+};
+
+/**  La struttura dell'albero è cambiata: la UI rilegge l'albero. */
+export type TreeChange = {
+	/**  Nuova revisione. */
+	revision: number,
+	/**  Causa. */
+	reason: TreeChangeReason,
+};
+
+/**  Causa di un cambiamento della struttura dell'albero. */
+export type TreeChangeReason = 
+/**  Scansione completa. */
+"scan" | 
+/**  Modifiche rilevate dal watcher. */
+"watcher" | 
+/**  Override dell'utente. */
+"override" | 
+/**  Radici del workspace modificate. */
+"roots";
+
+/**  La struttura dell'albero del workspace è cambiata: la UI rilegge l'albero. */
+export type TreeChanged = TreeChange;
+
+/**  Una cartella radice indicata dall'utente (es. `C:\Projects`). */
+export type WorkspaceRoot = {
+	/**  Identificativo. */
+	id: number,
+	/**  Percorso come indicato dall'utente. */
+	path: string,
+	/**  Opzioni di scansione. */
+	options: ScanOptions,
+};
+
+/**  L'albero completo del workspace. */
+export type WorkspaceTree = WorkspaceTree_Serialize | WorkspaceTree_Deserialize;
+
+/**  L'albero completo del workspace. */
+export type WorkspaceTree_Deserialize = {
+	/**  Revisione, incrementata a ogni cambiamento. */
+	revision: number,
+	/**  L'albero viene dalla cache e la scansione non è ancora terminata. */
+	fromCache: boolean,
+	/**  Fine dell'ultima scansione completa (ms dall'epoca Unix). */
+	scannedAtMs?: number | null,
+	/**  Durata dell'ultima scansione completa (ms). */
+	scanDurationMs?: number | null,
+	/**  Radici del workspace. */
+	roots: RootNode[],
+	/**  Gruppi, in ordine. */
+	groups: GroupNode_Deserialize[],
+	/**  Progetti, in ordine di nome. */
+	projects: ProjectNode_Deserialize[],
+	/**
+	 *  Override ed esclusioni che non corrispondono più a nulla (da rivedere in
+	 *  Impostazioni).
+	 */
+	orphanOverrides: number,
+};
+
+/**  L'albero completo del workspace. */
+export type WorkspaceTree_Serialize = {
+	/**  Revisione, incrementata a ogni cambiamento. */
+	revision: number,
+	/**  L'albero viene dalla cache e la scansione non è ancora terminata. */
+	fromCache: boolean,
+	/**  Fine dell'ultima scansione completa (ms dall'epoca Unix). */
+	scannedAtMs: number | null,
+	/**  Durata dell'ultima scansione completa (ms). */
+	scanDurationMs: number | null,
+	/**  Radici del workspace. */
+	roots: RootNode[],
+	/**  Gruppi, in ordine. */
+	groups: GroupNode_Serialize[],
+	/**  Progetti, in ordine di nome. */
+	projects: ProjectNode_Serialize[],
+	/**
+	 *  Override ed esclusioni che non corrispondono più a nulla (da rivedere in
+	 *  Impostazioni).
+	 */
+	orphanOverrides: number,
 };
 
 /* Tauri Specta runtime */

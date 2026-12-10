@@ -4,11 +4,14 @@
 //! tipizzati (tauri-specta) e si gestisce il ciclo di vita dell'app.
 
 mod commands;
+mod events;
 mod state;
 
-use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
+use tauri::Manager;
+use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
 pub use commands::{AppInfo, CommandError};
+pub use events::{NodeHealthChanged, TreeChanged};
 
 /// Percorso dei binding TypeScript generati, relativo al manifest di questo crate.
 pub const BINDINGS_PATH: &str =
@@ -16,14 +19,28 @@ pub const BINDINGS_PATH: &str =
 
 const BINDINGS_HEADER: &str = "// Per rigenerare questo file: `npm run bindings`.";
 
-/// Builder di tauri-specta con tutti i comandi esposti alla UI.
+/// Builder di tauri-specta con tutti i comandi e gli eventi esposti alla UI.
 ///
 /// Gli errori dei comandi arrivano alla UI come risultato tipizzato
 /// (`{ status: "error", error: CommandError }`) invece che come promessa rifiutata.
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .error_handling(ErrorHandlingMode::Result)
-        .commands(collect_commands![commands::app_info])
+        .commands(collect_commands![
+            commands::app_info,
+            commands::list_roots,
+            commands::pick_root_folder,
+            commands::add_root,
+            commands::update_root,
+            commands::remove_root,
+            commands::get_tree,
+            commands::rescan,
+            commands::apply_override,
+            commands::list_overrides,
+            commands::remove_override,
+            commands::open_on_github,
+        ])
+        .events(collect_events![TreeChanged, NodeHealthChanged])
 }
 
 /// Scrive i binding TypeScript in [`BINDINGS_PATH`] (solo se sono cambiati).
@@ -53,8 +70,18 @@ pub fn run() {
     }
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(core)
         .invoke_handler(builder.invoke_handler())
+        .setup(move |app| {
+            builder.mount_events(app)?;
+            if let state::CoreState::Ready(core) = app.state::<state::CoreState>().inner() {
+                let _ = core.app.set(app.handle().clone());
+                start_workspace(core.workspace.clone());
+            }
+            Ok(())
+        })
         .build(tauri::generate_context!())
         .expect("errore durante l'avvio di Archimede");
 
@@ -68,6 +95,24 @@ pub fn run() {
     });
 }
 
+/// Avvio del workspace in background: l'albero dalla cache è già disponibile, qui si
+/// riscansiona e si avvia il watcher senza bloccare la finestra (§12.2).
+fn start_workspace(workspace: archimede_core::discovery::Workspace) {
+    let spawned = std::thread::Builder::new()
+        .name("archimede-startup-scan".into())
+        .spawn(move || {
+            if workspace.has_roots() {
+                workspace.rescan();
+            }
+            if let Err(err) = workspace.start_watching() {
+                tracing::warn!(%err, "watcher non avviato: gli aggiornamenti richiedono una riscansione manuale");
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::error!(%err, "impossibile avviare la scansione iniziale");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,9 +123,14 @@ mod tests {
     fn export_bindings_to_ui() {
         export_bindings(&specta_builder()).expect("export dei binding fallito");
         let content = std::fs::read_to_string(BINDINGS_PATH).unwrap();
-        assert!(
-            content.contains("appInfo"),
-            "il comando app_info manca nei binding"
-        );
+        for name in [
+            "appInfo",
+            "getTree",
+            "applyOverride",
+            "treeChanged",
+            "nodeHealthChanged",
+        ] {
+            assert!(content.contains(name), "{name} manca nei binding");
+        }
     }
 }
