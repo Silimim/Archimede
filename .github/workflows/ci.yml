@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+          - name: Linux
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dipendenze di sistema (WebKitGTK 4.1)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential file patchelf \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      # Installa la toolchain indicata in rust-toolchain.toml (con rustfmt e clippy).
+      - name: Toolchain Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Dipendenze npm
+        run: npm ci
+
+      - name: Lint UI (ESLint + Prettier)
+        run: npm run lint
+
+      - name: Type check UI (svelte-check)
+        run: npm run check
+
+      - name: Test UI (Vitest)
+        run: npm test
+
+      - name: rustfmt
+        run: cargo fmt --all --check
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test Rust
+        run: cargo test --workspace --locked
+
+      # Il test `export_bindings_to_ui` rigenera i binding: devono coincidere con quelli
+      # committati, altrimenti contratto Rust e UI non sono allineati.
+      - name: Binding TypeScript aggiornati
+        run: git diff --exit-code -- ui/src/lib/bindings.ts
+
+      - name: Build Tauri (bundle)
+        run: npm run build
+
+      - name: Carica i bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: archimede-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            target/release/bundle/msi/*.msi
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/deb/*.deb
+            target/release/bundle/rpm/*.rpm
+            target/release/bundle/appimage/*.AppImage
