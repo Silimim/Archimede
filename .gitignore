@@ -1,0 +1,33 @@
+# Rust
+/target/
+**/target/
+
+# Node / frontend
+node_modules/
+ui/dist/
+ui/.svelte-kit/
+*.tsbuildinfo
+.vite/
+
+# Tauri
+crates/archimede-app/gen/schemas/
+
+# Env e segreti
+.env
+.env.*
+!.env.example
+
+# Log e dati locali
+*.log
+*.db
+*.db-journal
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Claude Code (impostazioni locali)
+.claude/settings.local.json

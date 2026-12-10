@@ -1,0 +1,922 @@
+# Archimede — Documento di progetto
+
+> Versione documento: 1.0 · Data: 10/12/2026 · Stato: approvato per lo sviluppo
+> Stack confermato: **Tauri 2 (Rust) + Svelte 5 (TypeScript)**
+
+---
+
+## Indice
+
+1. [Visione](#1-visione)
+2. [Obiettivi e non-obiettivi](#2-obiettivi-e-non-obiettivi)
+3. [Stack tecnologico e motivazioni](#3-stack-tecnologico-e-motivazioni)
+4. [Modello di dominio](#4-modello-di-dominio)
+5. [Discovery e raggruppamento intelligente](#5-discovery-e-raggruppamento-intelligente)
+6. [Esperienza utente e interfaccia](#6-esperienza-utente-e-interfaccia)
+7. [Operazioni: git, branch, Docker build & push](#7-operazioni-git-branch-docker-build--push)
+8. [Gestione degli errori (funzione principale)](#8-gestione-degli-errori-funzione-principale)
+9. [Integrazione AI con Antigravity CLI (headless)](#9-integrazione-ai-con-antigravity-cli-headless)
+10. [Integrazione GitHub](#10-integrazione-github)
+11. [Architettura software](#11-architettura-software)
+12. [Design system: liquid glass ad alte prestazioni](#12-design-system-liquid-glass-ad-alte-prestazioni)
+13. [Sicurezza e privacy](#13-sicurezza-e-privacy)
+14. [Qualità, test e CI](#14-qualità-test-e-ci)
+15. [Packaging e distribuzione](#15-packaging-e-distribuzione)
+16. [Roadmap](#16-roadmap)
+17. [Rischi e mitigazioni](#17-rischi-e-mitigazioni)
+18. [Decisioni aperte](#18-decisioni-aperte)
+19. [Fonti](#19-fonti)
+
+---
+
+## 1. Visione
+
+Archimede è una dashboard desktop (Windows e Linux, poi macOS) che riunisce in un unico spazio
+visivo tutti i progetti git dello sviluppatore, li interpreta come **sistemi a microservizi** e
+permette di agire su di essi (cambio branch, build e push Docker) a qualsiasi livello di
+aggregazione, con un clic destro.
+
+Il suo valore distintivo è l'**affidabilità operativa**: ogni operazione è controllata prima di
+partire, eseguita in modo tracciato, e se qualcosa fallisce Archimede cattura il log, classifica
+l'errore, colora il servizio coinvolto e permette di passare il problema a un agente AI
+(Claude tramite **Antigravity CLI in modalità headless**) che lo analizza e, se autorizzato,
+propone una correzione.
+
+In una frase: *una costellazione dei tuoi servizi, che sa quando qualcosa si rompe e sa a chi
+chiedere aiuto.*
+
+---
+
+## 2. Obiettivi e non-obiettivi
+
+### Obiettivi
+
+| # | Obiettivo | Misura di successo |
+|---|-----------|--------------------|
+| O1 | Vedere tutti i progetti in un colpo d'occhio | Scansione di 100 repo in < 3 s; stato aggiornato in tempo reale |
+| O2 | Trattare i repo nella stessa cartella come microservizi di un progetto | Raggruppamento automatico corretto senza configurazione nel caso standard |
+| O3 | Lasciare all'utente il controllo dei raggruppamenti | Rinomina, unione, divisione, spostamento, esclusione, gruppi manuali; persistiti |
+| O4 | Agire per livello con il tasto destro | Branch switch e build/push su gruppo, progetto o singolo servizio |
+| O5 | Zero errori causati da Archimede, ogni errore esterno catturato | 100% delle operazioni con esito, log e classificazione; nessuna operazione "muta" |
+| O6 | Passaggio immediato dell'errore all'AI | Da errore a analisi Antigravity in 1 clic, con contesto completo |
+| O7 | Design fluido liquid glass senza sacrificare le prestazioni | 60 fps costanti, CPU ~0% a riposo, RAM < 150 MB a riposo |
+
+### Non-obiettivi (almeno fino alla 1.0)
+
+- Non è un client git completo (niente merge/rebase interattivi, niente staging granulare).
+- Non è un orchestratore (niente Kubernetes, niente deploy in produzione).
+- Non sostituisce l'IDE: apre l'editor, non lo reimplementa.
+- Non esegue AI direttamente via API: delega ad Antigravity CLI (con provider astratto per il futuro).
+
+---
+
+## 3. Stack tecnologico e motivazioni
+
+### 3.1 Scelta finale
+
+| Livello | Tecnologia | Perché |
+|---------|------------|--------|
+| Shell desktop | **Tauri 2.x** (stabile) | Binari piccoli (~10 MB), RAM bassa, webview di sistema, sicurezza a capability, bundler multi-OS, updater ufficiale |
+| Backend | **Rust (edition 2024) + Tokio** | Processi concorrenti, I/O asincrono, gestione robusta degli errori con tipi (`Result`), nessun GC |
+| Frontend | **Svelte 5 (runes) + TypeScript + Vite** | Niente virtual DOM, bundle minimo, reattività fine: ideale per un canvas animato con molti nodi |
+| IPC tipizzato | **tauri-specta** | Genera i binding TypeScript dai comandi Rust: un solo contratto, niente drift |
+| Persistenza | **SQLite** (`rusqlite`, migrazioni incluse nell'app) | Workspace, gruppi, override, storico operazioni, indice dei log |
+| Log su disco | File per run, compressi a fine job | Il DB resta leggero; i log sono consultabili e allegabili |
+| Git (lettura) | **gix** (gitoxide) | Scansione e status veloci senza processi esterni |
+| Git (scrittura) | **CLI `git` di sistema** | Rispetta config, credential helper, SSH, hook dell'utente |
+| Docker (stato) | **bollard** (Docker Engine API) | Ping daemon, info, immagini, eventi, senza parsing di testo |
+| Docker (azioni) | **CLI `docker buildx` / `docker push`** | Rispetta contesti, builder, credential store e login dell'utente; log BuildKit `--progress=plain` analizzabile |
+| GitHub | **octocrab** | API REST tipizzata; token da `gh auth token` o keyring di sistema |
+| AI | **Antigravity CLI (`agy`) headless** | Richiesto; accesso a Claude Opus/Sonnet tramite il piano Antigravity dell'utente |
+| Watcher file | **notify** | Rileva nuovi repo, cambi di branch, Dockerfile modificati |
+| Processi | **tokio::process + process-wrap** | Gruppi di processi (Linux) e Job Object (Windows) per cancellare l'intero albero |
+| Segreti | **keyring** | Windows Credential Manager, Secret Service (Linux), Keychain (macOS) |
+| Layout canvas | **d3-force** (solo il modulo di simulazione) in un Web Worker | Disposizione organica delle bolle senza bloccare il thread UI |
+| Log viewer | Lista virtualizzata custom | 100k+ righe senza jank |
+
+**Principio guida: "API per leggere lo stato, CLI per agire".** Le letture devono essere veloci e
+strutturate (gix, bollard); le azioni devono comportarsi esattamente come se l'utente le
+lanciasse dal terminale (stessa autenticazione, stessa configurazione), così un'operazione
+che funziona a mano funziona anche in Archimede, e viceversa.
+
+### 3.2 Alternative valutate
+
+| Opzione | Pro | Contro | Esito |
+|---------|-----|--------|-------|
+| **Tauri 2 + Rust** | Leggero, nativo, sicuro, ottime librerie per git/docker/processi | Su Linux usa WebKitGTK: il blur live è costoso/instabile | **Scelta** |
+| Electron + Node | Chromium ovunque: glass identico su ogni OS | ~150 MB di app, 200–400 MB RAM, contrario al focus prestazioni | Scartata |
+| Rust nativo (Slint, GPUI, egui) | Massime prestazioni | Effetti glass e UI fluida da scrivere a mano: tempi molto più lunghi | Scartata |
+| Flutter desktop | Rendering proprio, coerente | Integrazione processi/git meno naturale, blur costoso, ecosistema desktop più povero | Scartata |
+| Wails (Go) | Leggero come Tauri | Stessa webview di Tauri su Linux, ecosistema e plugin più piccoli | Scartata |
+
+### 3.3 Il nodo Linux (WebKitGTK) e la strategia
+
+Su Linux Tauri 2 renderizza con **WebKitGTK**. Problemi noti:
+- `backdrop-filter: blur()` può essere lento, e su alcune configurazioni NVIDIA (con il
+  workaround `WEBKIT_DISABLE_DMABUF_RENDERER=1`) smette proprio di funzionare.
+- Il rendering in generale è meno performante di Chromium.
+
+Strategia in tre punti:
+1. **Glass a livelli** (vedi §12.3): l'effetto vetro è ottenuto anche *senza* blur live
+   (texture di sfondo pre-sfocata), quindi l'estetica è garantita ovunque.
+2. **Rilevamento automatico** della piattaforma e un breve probe del frame time all'avvio
+   scelgono il livello; l'utente può forzarlo nelle impostazioni.
+3. **Tauri 3 + runtime CEF (Chromium)**: oggi in alpha (`tauri-runtime-cef` 3.0.0-alpha.x).
+   Il codice viene scritto senza dipendenze dirette dalla webview, così quando sarà stabile
+   potremo adottarlo almeno su Linux. Valutazione prevista nella Fase 8.
+
+---
+
+## 4. Modello di dominio
+
+```
+Workspace (radice/i scansionate)
+ └── Group            (opzionale, creato dall'utente: es. "Clienti", "Side projects")
+      └── Project     (sistema a microservizi; di default = cartella che contiene più repo)
+           └── Service (un repository git; può avere 0..n Dockerfile → 0..n immagini)
+```
+
+| Entità | Descrizione | Campi principali |
+|--------|-------------|------------------|
+| **WorkspaceRoot** | Cartella radice indicata dall'utente (es. `C:\Projects`) | path, profondità di scansione, pattern esclusi |
+| **Group** | Contenitore manuale di progetti | id, nome, colore, ordine |
+| **Project** | Insieme di servizi trattati come un sistema | id, nome, origine (`auto`/`manual`), groupId?, impostazioni registry |
+| **Service** | Un repo git | id, path, nome, remote, branch corrente, stato git, dockerTargets[] |
+| **DockerTarget** | Un'immagine costruibile dal servizio | dockerfile, context, nome immagine, build args, platform |
+| **Job** | Un'operazione richiesta dall'utente su un nodo | id, tipo, scope (nodo + livello), policy, stato, timestamp |
+| **Step** | Unità atomica di un job su un singolo servizio | id, jobId, serviceId, comando, tentativi, esito, exit code |
+| **LogStream** | Output di uno step | righe con timestamp e canale (stdout/stderr/system) |
+| **ErrorReport** | Diagnosi strutturata di uno step fallito | codice, categoria, riassunto, estratto log, contesto, suggerimenti |
+| **AiSession** | Un'esecuzione di Antigravity su un ErrorReport | modalità (analisi/fix), stato, output, diff, branch di fix |
+
+### Stato di salute (Health)
+
+Ogni nodo ha uno stato calcolato e **propagato verso l'alto**:
+
+| Stato | Significato | Esempio |
+|-------|-------------|---------|
+| `unknown` | Mai verificato | Appena scoperto |
+| `idle` | Nessun problema noto | Working tree pulito, ultima operazione ok |
+| `running` | Operazione in corso | Build in corso |
+| `warning` | Attenzione, non bloccante | Modifiche non committate, branch dietro al remote, branch diversi tra servizi dello stesso progetto |
+| `error` | Ultima operazione fallita | Build fallita, push rifiutato |
+| `analyzing` | AI al lavoro sull'errore | Sessione Antigravity attiva |
+
+Regola di aggregazione: un Project mostra il peggiore stato dei suoi servizi **e** la
+proporzione (anello segmentato: 2 rossi su 7 = 2/7 dell'anello rosso).
+
+---
+
+## 5. Discovery e raggruppamento intelligente
+
+### 5.1 Scansione
+
+1. Per ogni WorkspaceRoot si visita l'albero fino a una profondità configurabile (default 4),
+   saltando `node_modules`, `target`, `.venv`, `dist`, `build`, `vendor` e i pattern utente.
+2. Una cartella con `.git` (directory o file, per i worktree/submodule) è un **Service**;
+   non si scende oltre al suo interno, salvo opzione "rileva repository annidati".
+3. Per ogni Service si leggono con gix: branch corrente, HEAD, remote, stato dirty,
+   ahead/behind rispetto all'upstream (senza fetch).
+4. Si rilevano i DockerTarget: `Dockerfile`, `*.Dockerfile`, `Dockerfile.*`, file referenziati
+   da `docker-compose*.yml` / `compose*.yaml` con `build:`.
+5. La scansione è incrementale: un watcher (`notify`) aggiorna solo i nodi toccati; una
+   riscansione completa è sempre disponibile a mano.
+
+### 5.2 Regole di raggruppamento automatico
+
+| Regola | Risultato |
+|--------|-----------|
+| R1 — Una cartella contiene **≥ 2 repo** come figli diretti | Diventa un **Project** (nome = nome cartella), i repo sono i suoi Service |
+| R2 — Un repo è da solo nella sua cartella padre (o direttamente nella radice) | Diventa un **Project con un solo Service** |
+| R3 — Un repo contiene più Dockerfile in sottocartelle (monorepo) | Un Service con più DockerTarget (in V2: opzione "tratta come progetto") |
+| R4 — Un file `docker-compose` in una cartella che contiene più repo | Rafforza R1 e fornisce i nomi dei servizi e i path di build |
+
+### 5.3 Override dell'utente (sempre vincenti)
+
+L'utente può: rinominare un progetto; **unire** due progetti; **dividere** un progetto;
+**spostare** un servizio in un altro progetto; **escludere** un servizio o una cartella;
+creare **gruppi** di progetti; impostare un colore/icona.
+
+Gli override sono salvati come regole indipendenti dal risultato della scansione
+(chiave = path normalizzato del repo), e vengono riapplicati a ogni scansione. Se un path
+sparisce, l'override resta "orfano" e viene mostrato in Impostazioni per la pulizia, mai
+cancellato in silenzio.
+
+### 5.4 File di progetto opzionale
+
+Per configurazioni condivise con il team, un file opzionale `archimede.toml` nella cartella del
+progetto o nel repo può definire nome, registry, tag e target Docker. Precedenza:
+**override UI > archimede.toml > rilevamento automatico**.
+
+```toml
+# archimede.toml (esempio)
+[project]
+name = "Shop"
+registry = "ghcr.io/acme"
+
+[service.api]
+dockerfile = "Dockerfile"
+context = "."
+image = "shop-api"
+platforms = ["linux/amd64"]
+```
+
+---
+
+## 6. Esperienza utente e interfaccia
+
+### 6.1 Struttura della finestra
+
+```
+┌───────────────────────────────────────────────────────────────────────┐
+│  ◎ Archimede   Workspace ▾   › Shop › api        ⌘K   ● Docker  ● agy  │  ← barra superiore (glass)
+├───────────────────────────────────────────────────────────┬───────────┤
+│                                                           │ INSPECTOR │
+│        ( Shop )          ( Blog )                         │  api      │
+│     ◯ ◯ ◯ ◯ ◯                (Tools)                       │  branch   │
+│                 ( Clienti ▸ 3 progetti )                  │  stato    │
+│                                                           │  ultimi   │
+│              CANVAS "COSTELLAZIONE"                       │  job      │
+│                                                           │  errore → │
+│                                                           │  [Analizza│
+├───────────────────────────────────────────────────────────┴───────────┤
+│  OPERATIONS DOCK:  Build & Push · Shop  ▓▓▓▓▓░░ 5/7  ✕1   [log]        │  ← dock operazioni (glass)
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+- **Canvas "Costellazione"**: bolle di vetro fluttuanti, una per Project (o Group). La dimensione
+  dipende dal numero di servizi; il bordo luminoso mostra lo stato di salute aggregato.
+- **Clic su una bolla**: zoom morbido (transizione morph) dentro il progetto; i servizi appaiono
+  come bolle satellite disposte attorno al centro. Breadcrumb in alto per risalire. `Esc` torna su.
+- **Inspector** (pannello destro, a scomparsa): dettagli del nodo selezionato — branch, dirty,
+  ahead/behind, Docker target, ultimi job, ultimo errore con pulsante "Analizza con Antigravity".
+- **Operations Dock** (in basso): job attivi e recenti, avanzamento per servizio, accesso ai log.
+- **Command Palette** (`Ctrl+K`): ogni azione del menu contestuale è anche un comando testuale.
+
+### 6.2 Menu contestuale per livello (tasto destro)
+
+L'azione si applica a **tutti i servizi discendenti** del nodo cliccato.
+
+| Azione | Group | Project | Service |
+|--------|:-----:|:-------:|:-------:|
+| Cambia branch… | ✓ | ✓ | ✓ |
+| Fetch / Pull (fast-forward only) | ✓ | ✓ | ✓ |
+| Docker build | ✓ | ✓ | ✓ |
+| Docker push | ✓ | ✓ | ✓ |
+| Docker build & push | ✓ | ✓ | ✓ |
+| Riprova solo i falliti | ✓ | ✓ | — |
+| Analizza errore con Antigravity | — | ✓ (tutti gli errori) | ✓ |
+| Apri nell'editor / nel terminale / nel file manager | — | ✓ | ✓ |
+| Apri su GitHub | — | — | ✓ |
+| Mostra log ultimo job | ✓ | ✓ | ✓ |
+| Rinomina, sposta, unisci, dividi, escludi | ✓ | ✓ | ✓ |
+
+Le azioni che toccano più servizi mostrano sempre un **dialog di anteprima** (vedi §7) con
+l'elenco di cosa verrà fatto, i controlli preliminari già eseguiti e il pulsante di conferma.
+
+### 6.3 Stati e colori
+
+Il colore non è mai l'unico segnale: ogni stato ha anche un'icona e un testo (accessibilità).
+
+| Stato | Colore (token) | Segnale visivo |
+|-------|----------------|----------------|
+| idle | `--state-ok` verde tenue | bordo statico |
+| running | `--state-run` azzurro | shimmer che scorre sul bordo (solo `transform`/`opacity`) |
+| warning | `--state-warn` ambra | punto ambra + icona |
+| error | `--state-err` rosso | bordo rosso pieno + leggero glow, badge con numero errori |
+| analyzing | `--state-ai` viola | pulsazione lenta |
+
+### 6.4 Stati della prima esecuzione e di degradazione
+
+- **Primo avvio**: onboarding in 3 passi — scegli le cartelle radice → anteprima dei progetti
+  rilevati → verifica strumenti (git, docker, agy, gh) con stato e istruzioni.
+- **Strumento mancante** (es. Docker non avviato): le azioni relative sono disabilitate con il
+  motivo nel tooltip, l'indicatore in barra superiore è rosso, il resto dell'app funziona.
+- **Nessun progetto trovato**: stato vuoto con suggerimenti (profondità, esclusioni).
+
+### 6.5 Tastiera
+
+`Ctrl+K` palette · `Invio` apri nodo · `Esc` risali · frecce per navigare tra bolle ·
+`Shift+F10`/tasto menu per il menu contestuale · `Ctrl+L` dock log · `Ctrl+.` annulla job attivo.
+
+---
+
+## 7. Operazioni: git, branch, Docker build & push
+
+Ogni operazione segue lo stesso ciclo, gestito dall'**Operation Engine** (§11.4):
+
+```
+Richiesta → Pianificazione → Preflight (tutti i servizi) → Anteprima/Conferma
+         → Esecuzione (parallela, limitata) → Verifica → Report → Aggiornamento stato
+```
+
+### 7.1 Cambio branch
+
+**Singolo servizio**: elenco branch locali e remoti con ricerca; checkout del branch scelto
+(se esiste solo in remoto, crea il tracking branch).
+
+**Progetto / gruppo** (più servizi):
+1. Il dialog mostra l'**unione** dei branch di tutti i servizi con, per ciascuno, in quali
+   servizi esiste (es. `develop` — 7/7, `feature/cart` — 3/7).
+2. Politica per i servizi dove il branch **non esiste**: *salta* (default) · *crea da branch di
+   default* · *annulla tutto*.
+3. Politica per i servizi **con modifiche non committate**: *blocca* (default) · *stash
+   automatico* (con messaggio `archimede:auto:<jobId>`, ripristinabile) · *salta servizio*.
+4. **Transazionalità**: prima di iniziare si registra il branch di partenza di ogni servizio.
+   Se uno o più checkout falliscono, il report offre "**Riporta tutti al branch precedente**"
+   (rollback) oppure "Mantieni lo stato misto". Gli stash automatici sono elencati e
+   ripristinabili con un clic.
+
+### 7.2 Fetch / Pull
+
+Fetch parallelo; pull **solo fast-forward** (`git pull --ff-only`). Se non è possibile
+(divergenza), lo step fallisce con codice `GIT_NOT_FAST_FORWARD` e nessuna modifica: niente
+merge automatici.
+
+### 7.3 Docker build
+
+- Per ogni DockerTarget dei servizi nello scope: `docker buildx build --progress=plain
+  -f <dockerfile> -t <immagine>:<tag> [--platform ...] [--build-arg ...] <context>`.
+- **Strategia di tag** (configurabile per progetto): default `<branch-normalizzato>-<sha7>`,
+  più tag aggiuntivi opzionali (`latest`, versione da file/tag git).
+- **Parallelismo**: limite configurabile (default 2 build contemporanee) per non saturare
+  CPU/RAM; gli step in attesa sono visibili come "in coda".
+- Se nel progetto esiste un compose con dipendenze di build (`depends_on` / immagini base
+  costruite in locale), l'ordine viene rispettato (DAG); altrimenti tutto in parallelo.
+
+### 7.4 Docker push
+
+- Preflight: l'immagine esiste localmente, il registry è configurato, le credenziali del
+  registry sono presenti nel docker config/credential store (senza leggerne il valore).
+- `docker push <immagine>:<tag>` per ogni tag.
+- **Build & Push**: il push di un servizio parte appena la sua build termina con successo
+  (pipeline per servizio), senza aspettare gli altri. I servizi con build fallita non vengono
+  pushati e il report lo indica.
+
+### 7.5 Politiche di esecuzione multi-servizio
+
+| Politica | Comportamento | Default per |
+|----------|---------------|-------------|
+| **Continua sugli errori** | Esegue tutto, raccoglie tutti i fallimenti | Build, push, fetch |
+| **Fail fast** | Al primo errore annulla gli step non ancora partiti | Configurabile |
+| **Tutto o niente** | Preflight rigoroso + rollback se qualcosa fallisce | Cambio branch |
+
+---
+
+## 8. Gestione degli errori (funzione principale)
+
+### 8.1 Principi
+
+1. **Nessuna operazione muta.** Ogni job termina sempre con un esito esplicito
+   (`succeeded`, `failed`, `partially_failed`, `cancelled`, `interrupted`) e un report.
+2. **Prevenire prima di curare.** I controlli preliminari girano su *tutti* i servizi prima
+   di eseguire qualsiasi cosa: se un prerequisito manca, si ferma prima di toccare nulla.
+3. **Errori esterni ≠ errori di Archimede.** Un Dockerfile rotto è un errore del progetto:
+   va catturato, spiegato e passato all'AI. Un crash o un errore interno di Archimede è un bug:
+   va registrato separatamente con codice `INTERNAL_*` e non deve mai corrompere lo stato.
+4. **Tutto è ricostruibile.** Comandi, argomenti, ambiente rilevante, versioni degli strumenti,
+   log completi: chiunque (umano o AI) deve poter capire cosa è successo senza rieseguire.
+5. **Idempotenza.** Rieseguire un'operazione riuscita non deve produrre effetti indesiderati;
+   "Riprova solo i falliti" deve essere sempre sicuro.
+
+### 8.2 Preflight checks
+
+| Check | Si applica a | Errore se fallisce |
+|-------|--------------|--------------------|
+| `git` presente e versione minima | tutte le op git | `ENV_GIT_MISSING` |
+| Il path è ancora un repo valido | tutte | `GIT_REPO_INVALID` |
+| Working tree pulito (secondo politica) | branch switch, pull | `GIT_DIRTY_WORKTREE` |
+| Operazione git in corso (merge/rebase) | branch switch, pull | `GIT_OPERATION_IN_PROGRESS` |
+| Branch esistente (locale/remoto) | branch switch | `GIT_BRANCH_NOT_FOUND` |
+| Daemon Docker raggiungibile (bollard ping) | build, push | `DOCKER_DAEMON_UNAVAILABLE` |
+| `buildx` disponibile | build | `DOCKER_BUILDX_MISSING` |
+| Dockerfile e context esistono | build | `DOCKER_DOCKERFILE_NOT_FOUND` |
+| Spazio disco minimo libero | build | `ENV_DISK_LOW` |
+| Registry configurato e credenziali presenti | push | `DOCKER_REGISTRY_NOT_CONFIGURED` / `DOCKER_REGISTRY_NO_AUTH` |
+| Immagine locale presente | push | `DOCKER_IMAGE_NOT_FOUND` |
+| `agy` presente e autenticato | analisi AI | `AI_CLI_MISSING` / `AI_NOT_AUTHENTICATED` |
+
+### 8.3 Tassonomia degli errori
+
+Ogni errore ha **codice stabile**, **categoria**, **ritentabile sì/no**, **messaggio umano**,
+**suggerimento**.
+
+| Categoria | Esempi di codice | Ritentabile |
+|-----------|------------------|:-----------:|
+| `ENV` — ambiente | `ENV_GIT_MISSING`, `ENV_DISK_LOW` | no |
+| `GIT` | `GIT_DIRTY_WORKTREE`, `GIT_BRANCH_NOT_FOUND`, `GIT_AUTH_FAILED`, `GIT_NOT_FAST_FORWARD`, `GIT_CHECKOUT_CONFLICT`, `GIT_NETWORK` | solo `GIT_NETWORK` |
+| `DOCKER_BUILD` | `DOCKER_BUILD_STEP_FAILED`, `DOCKER_BUILD_BASE_IMAGE_PULL`, `DOCKER_BUILD_OOM` | solo pull base image |
+| `DOCKER_PUSH` | `DOCKER_PUSH_DENIED`, `DOCKER_PUSH_NETWORK`, `DOCKER_REGISTRY_RATE_LIMIT`, `DOCKER_REGISTRY_5XX` | rete, rate limit, 5xx |
+| `GITHUB` | `GH_AUTH`, `GH_RATE_LIMIT`, `GH_NOT_FOUND` | rate limit |
+| `AI` | `AI_NOT_AUTHENTICATED`, `AI_TIMEOUT`, `AI_MODEL_UNAVAILABLE` | timeout |
+| `PROCESS` | `PROCESS_TIMEOUT`, `PROCESS_KILLED`, `PROCESS_SPAWN_FAILED` | timeout (1 volta) |
+| `USER` | `CANCELLED` | — |
+| `INTERNAL` | `INTERNAL_PANIC`, `INTERNAL_DB` | no |
+
+La classificazione avviene con **parser dedicati** sull'output (exit code + pattern su stderr,
+es. `rejected (non-fast-forward)`, `denied: requested access`, `toomanyrequests`,
+`Cannot connect to the Docker daemon`). Un errore non riconosciuto riceve
+`*_UNKNOWN` della categoria: è comunque catturato e analizzabile, e i pattern mancanti
+diventano nuovi parser.
+
+### 8.4 Retry automatico
+
+Solo per errori classificati come transitori: backoff esponenziale con jitter
+(1 s, 2 s, 4 s; massimo 3 tentativi; configurabile). Ogni tentativo ha il proprio log; il
+report mostra "riuscito al 2° tentativo" per trasparenza. Il rate limit rispetta
+`Retry-After` quando presente.
+
+### 8.5 Cattura dei log
+
+- stdout e stderr letti **riga per riga** in streaming, con timestamp e canale.
+- Doppia destinazione: **ring buffer** in memoria (ultime N righe per step, per la UI) e **file
+  completo** su disco (`<data>/runs/<jobId>/<stepId>.log`, compresso a fine job).
+- Verso la UI le righe sono inviate **a lotti** (ogni ~50 ms) tramite `tauri::ipc::Channel`,
+  per non saturare l'IPC con build molto verbose.
+- **Redazione dei segreti** prima di scrivere e mostrare: token GitHub (`ghp_`, `github_pat_`),
+  header `Authorization`, valori di `--build-arg` marcati come segreti, URL con credenziali
+  (`https://user:pass@`), pattern configurabili.
+- Retention configurabile (default: 30 giorni o 2 GB).
+
+### 8.6 ErrorReport (contesto per umani e AI)
+
+Per ogni step fallito viene generato un report strutturato, salvato anche come Markdown
+(`<data>/runs/<jobId>/<stepId>.report.md`) da passare ad Antigravity:
+
+```markdown
+# Errore: DOCKER_BUILD_STEP_FAILED — shop/api
+- Job: Build & Push · Shop · 2026-12-10 14:32
+- Comando: docker buildx build --progress=plain -f Dockerfile -t ghcr.io/acme/shop-api:develop-1a2b3c4 .
+- Exit code: 1 · Durata: 48 s · Tentativi: 1
+- Repo: C:\Projects\Shop\api · Branch: develop · HEAD: 1a2b3c4 · Dirty: no
+- Strumenti: Docker 29.x, buildx 0.x, git 2.x, Windows 11
+
+## Step fallito
+#12 [build 5/7] RUN npm ci   (Dockerfile:14)
+
+## Estratto del log (righe rilevanti)
+...40 righe attorno all'errore...
+
+## File coinvolti
+- Dockerfile (riga 14)
+- package-lock.json
+
+## Log completo
+<percorso del file>
+```
+
+Per BuildKit il parser identifica lo **step numerato** fallito (`#N ... ERROR`), l'istruzione
+del Dockerfile e la riga; per git estrae il messaggio `error:`/`fatal:` e i file in conflitto.
+
+### 8.7 Colorazione e notifiche
+
+- Lo step fallito colora di rosso il Service; il colore si propaga a Project e Group (§4).
+- Badge con il numero di errori aperti su ogni nodo.
+- Notifica di sistema a fine job (se la finestra non è in primo piano), con esito sintetico.
+- Un errore resta "aperto" finché l'operazione non riesce o l'utente lo archivia.
+
+### 8.8 Robustezza del motore
+
+- **Journal**: job e step sono scritti su SQLite *prima* di iniziare e aggiornati a ogni cambio
+  di stato. Se l'app si chiude o va in crash, al riavvio i job in corso diventano `interrupted`
+  con il log parziale disponibile e l'opzione "Riprendi i non completati".
+- **Cancellazione**: uccide l'intero albero di processi (Job Object su Windows, process group su
+  Linux), marca gli step `cancelled`, non lascia lock (`index.lock`) orfani: se un lock è nostro
+  e il processo è morto, viene rimosso; se non è nostro, si segnala senza toccarlo.
+- **Timeout** per tipo di step (default: git 2 min, build 30 min, push 15 min, AI 10 min).
+- **Nessun comando costruito come stringa di shell**: sempre programma + array di argomenti.
+- **Panic isolation**: un panic in un task Tokio diventa `INTERNAL_PANIC` sullo step, non
+  abbatte l'app.
+
+---
+
+## 9. Integrazione AI con Antigravity CLI (headless)
+
+### 9.1 Come funziona Antigravity headless
+
+Antigravity CLI (`agy`) supporta una **modalità headless/print**: `agy -p "<prompt>"` invia un
+singolo prompt all'agente, restituisce la risposta ed esce. Opzioni rilevanti dalla documentazione
+ufficiale: `--output-format text|json|stream-json`, `--json-schema` per output strutturato,
+`--print-timeout` (default 5 min), `--log-file`, `--continue`/`-c` per proseguire l'ultima
+conversazione. L'autenticazione headless **riusa le credenziali in cache**: l'utente deve fare
+login una volta in una sessione interattiva; senza, il comando esce con errore di
+autenticazione (che Archimede mappa su `AI_NOT_AUTHENTICATED` con istruzioni).
+
+I modelli Claude disponibili in Antigravity (al momento: Claude Opus 5.5 e Claude Sonnet 5.5)
+dipendono dal piano dell'utente; la selezione è nelle impostazioni di Archimede.
+
+> ⚠️ Nomi di flag e modelli vanno **verificati sulla reference ufficiale** all'inizio della
+> Fase 5: la CLI è giovane e alcune opzioni sono cambiate tra le versioni. Tutto ciò che
+> dipende dalla CLI è isolato in un adapter (§9.5).
+
+### 9.2 Flusso
+
+```
+ErrorReport ──► [Analizza] ──► agy -p (modalità ANALISI, sola lettura) ──► diagnosi in UI
+                                         │
+                                         └─► [Proponi fix] ──► agy -p (modalità FIX)
+                                                  su branch dedicato archimede/fix-<jobId>
+                                                         │
+                                         diff in UI ◄────┘
+                                              │
+                    [Accetta] → resta sul branch / merge manuale   [Scarta] → torna al branch originale
+                                              │
+                                   [Riprova operazione fallita]
+```
+
+1. **Analisi** (default, sicura): Archimede lancia `agy` nella cartella del servizio con un
+   prompt che include il percorso del report Markdown e chiede: causa radice, file coinvolti,
+   fix proposto, livello di confidenza. Nessuna modifica ai file. Output via `stream-json`
+   mostrato in tempo reale nel pannello AI; con `--json-schema` si ottiene anche un risultato
+   strutturato (`{ rootCause, files[], proposedFix, confidence }`) da mostrare come card.
+2. **Fix** (solo su richiesta esplicita): Archimede crea il branch `archimede/fix-<jobId>` dal
+   branch corrente, lancia `agy` autorizzato a modificare i file, poi mostra il **diff**
+   (`git diff`) nella UI. L'utente decide: accettare (resta sul branch di fix, può fare commit),
+   scartare (torna al branch originale ed elimina il branch di fix), oppure chiedere una nuova
+   iterazione (`--continue`).
+3. **Riprova**: con un clic si rilancia lo step fallito sul codice corretto.
+4. **Analisi di progetto**: da un Project con più errori si può lanciare un'unica analisi che
+   riceve tutti i report (utile quando la causa è comune, es. immagine base rotta).
+
+### 9.3 Template del prompt (bozza)
+
+```
+Sei incaricato di analizzare un'operazione fallita nel servizio "{service}" del progetto "{project}".
+Il report completo è in: {reportPath} (leggilo per primo). Il log completo è in: {logPath}.
+Obiettivo: {ANALISI: individua la causa radice senza modificare file |
+            FIX: correggi il problema con la modifica minima e spiega cosa hai cambiato}.
+Rispondi con: causa radice, file coinvolti, correzione, confidenza (bassa/media/alta).
+Non eseguire push, non modificare la configurazione git, non toccare file fuori dal repository.
+```
+
+### 9.4 Sicurezza dell'esecuzione AI
+
+- Default: **niente auto-approvazione totale** dei tool dell'agente (no flag tipo
+  `--dangerously-skip-permissions`); attivabile solo da impostazioni avanzate con avviso.
+- Le modifiche avvengono **solo sul branch di fix**, mai direttamente sul branch di lavoro.
+- Il working tree deve essere pulito prima del fix (altrimenti stash automatico con conferma).
+- Timeout e cancellazione come per ogni altro step.
+
+### 9.5 Astrazione del provider
+
+```rust
+trait AiProvider {
+    async fn analyze(&self, req: AnalysisRequest, sink: LogSink) -> Result<AnalysisResult, AiError>;
+    async fn fix(&self, req: FixRequest, sink: LogSink) -> Result<FixResult, AiError>;
+    async fn health(&self) -> ProviderHealth; // installato? autenticato? versione?
+}
+```
+
+Implementazione iniziale: `AntigravityProvider`. In futuro: Claude Code CLI (`claude -p`) o altri,
+senza toccare il resto dell'app.
+
+---
+
+## 10. Integrazione GitHub
+
+| Funzione | Fase | Dettagli |
+|----------|------|----------|
+| Riconoscere i remote GitHub | 1 | Dal remote `origin` (HTTPS/SSH) → owner/repo |
+| Autenticazione | 6 | Token da `gh auth token` se `gh` è installato, altrimenti token inserito dall'utente nelle impostazioni e salvato nel keyring di sistema |
+| Stato CI (GitHub Actions) per branch corrente | 6 | Badge sul servizio; un run fallito diventa un errore `GH_CI_FAILED` analizzabile con lo stesso flusso AI (log del job scaricati) |
+| Pull request aperte del branch | 6 | Numero, stato, link |
+| Apri su GitHub | 1 | Link diretto a repo/branch |
+| Ahead/behind rispetto al remote | 1 | Senza fetch (dati locali); con fetch su richiesta |
+| Rilevare repo non clonati di un'organizzazione | V2 | Suggerire servizi mancanti di un progetto |
+
+Rate limit gestito con cache (ETag / richieste condizionali) e polling adattivo solo per i
+nodi visibili.
+
+---
+
+## 11. Architettura software
+
+### 11.1 Vista d'insieme
+
+```
+┌──────────────────────────── UI (Svelte 5, WebView) ─────────────────────────────┐
+│  Canvas Costellazione · Inspector · Dock · Palette · Dialog · Log viewer · AI     │
+│  Stores reattivi (runes) ◄── eventi di stato        comandi tipizzati ──►         │
+└───────────────────────────────▲─────────────────────────────┬────────────────────┘
+                                │ Channel/Events (batch)      │ invoke (tauri-specta)
+┌───────────────────────────────┴──── Tauri 2 shell ──────────▼────────────────────┐
+│                                archimede-app                                       │
+│  comandi IPC · capability · tray/notifiche · finestra/effetti · updater             │
+└───────────────────────────────▲─────────────────────────────┬────────────────────┘
+                                │                             │
+┌───────────────────────────────┴──── archimede-core (Rust, senza Tauri) ──────────┐
+│ discovery │ model+store(SQLite) │ operation engine │ log store │ error analyzer     │
+│ adapters: git (gix + CLI) · docker (bollard + CLI) · github (octocrab) · ai (agy)   │
+│ process runner (tokio + process-wrap) · secrets (keyring) · settings                │
+└─────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+`archimede-core` non dipende da Tauri: è testabile con `cargo test`, riutilizzabile (es. una
+futura CLI `archimede` o un runtime CEF) e mantiene la UI sottile.
+
+### 11.2 Struttura delle cartelle
+
+```
+Archimede/
+├── Cargo.toml                 # workspace
+├── crates/
+│   ├── archimede-core/        # dominio, engine, adapter, parser errori
+│   │   ├── src/discovery/
+│   │   ├── src/model/
+│   │   ├── src/store/         # SQLite + migrazioni
+│   │   ├── src/engine/        # job, step, scheduler, policy, retry, journal
+│   │   ├── src/process/       # runner, cancellazione, timeout
+│   │   ├── src/adapters/{git,docker,github,ai}/
+│   │   ├── src/errors/        # tassonomia, parser, ErrorReport
+│   │   └── tests/fixtures/    # log reali di errori per i test dei parser
+│   └── archimede-app/         # Tauri 2 (src-tauri)
+├── ui/                        # Svelte 5 + Vite + TS
+│   ├── src/lib/canvas/        # costellazione, simulazione (worker), bolle
+│   ├── src/lib/glass/         # design system, tier, token
+│   ├── src/lib/components/
+│   ├── src/lib/stores/
+│   └── src/lib/bindings.ts    # generato da tauri-specta
+├── docs/
+│   └── ARCHIMEDE.md           # questo documento
+└── .github/workflows/         # CI Windows + Linux
+```
+
+### 11.3 IPC
+
+- **Comandi** (request/response) per query e avvio operazioni: `list_tree`, `get_service`,
+  `plan_operation`, `start_job`, `cancel_job`, `get_job_log`, `start_ai_session`, ecc.
+- **Channel** per gli stream ad alto volume (log, output AI), con invio a lotti.
+- **Eventi** per i cambi di stato del modello (`node_health_changed`, `job_updated`,
+  `tree_changed`) — la UI non fa polling.
+- Tipi condivisi generati con tauri-specta: un errore di contratto è un errore di compilazione.
+
+### 11.4 Operation Engine
+
+- Coda di job con **semafori per risorsa** (git: 8, docker build: 2, docker push: 4, AI: 1;
+  configurabili).
+- Un job è un **DAG di step** (es. build → push per servizio; dipendenze compose tra servizi).
+- Ogni step: preflight → esecuzione con timeout → classificazione esito → eventuale retry →
+  report. Tutte le transizioni sono scritte nel journal.
+- Le politiche (§7.5) sono parametri del job, non codice ad hoc per ogni operazione.
+
+### 11.5 Configurazione e dati
+
+Percorsi standard per OS (crate `directories`): config in `config.toml`, dati (SQLite, log,
+report) nella cartella dati dell'utente. Nessun dato fuori da lì, a parte il branch di fix AI e
+gli eventuali stash nei repo (sempre espliciti).
+
+---
+
+## 12. Design system: liquid glass ad alte prestazioni
+
+### 12.1 Linguaggio visivo
+
+- **Sfondo "aurora"**: gradiente morbido a più fuochi di colore, scuro di default (tema chiaro
+  disponibile). È un'immagine/gradiente statico o animato molto lentamente via `transform`.
+- **Superfici di vetro**: traslucenza, sfocatura dello sfondo, leggera saturazione, bordo
+  interno da 1 px con gradiente (riflesso speculare in alto a sinistra), ombra morbida e
+  ampia, rumore finissimo (noise) per evitare il banding.
+- **Bolle dei progetti**: sfere di vetro con riflesso curvo, bordo che porta lo stato di salute,
+  icona/monogramma e nome; leggero galleggiamento (fluttuazione lenta e indipendente).
+- **Tipografia**: Inter (variabile) per l'interfaccia, JetBrains Mono per log e codice.
+- **Movimento**: molle fisiche (classe `Spring` di Svelte) per zoom, apertura pannelli e
+  morph bolla → vista progetto; durate brevi (150–350 ms), mai animazioni bloccanti.
+
+### 12.2 Budget di prestazioni (requisiti, verificati in CI/manualmente)
+
+| Metrica | Obiettivo |
+|---------|-----------|
+| Frame rate durante interazioni | 60 fps stabili (120 su schermi ad alta frequenza se il tier lo consente) |
+| CPU a riposo (finestra aperta, nessun job) | ~0% — nessun loop di animazione attivo inutilmente |
+| RAM a riposo | < 150 MB (app + webview) |
+| Avvio a primo contenuto | < 1 s; albero progetti da cache SQLite, scansione in background |
+| Log streaming | 10.000 righe/s senza perdita di frame (lista virtualizzata, batch) |
+| Nodi sul canvas | 300 bolle a 60 fps nel tier Bilanciato |
+
+### 12.3 Glass a livelli (tier)
+
+| Tier | Dove | Tecnica |
+|------|------|---------|
+| **Alto** | Windows (WebView2/Chromium), macOS (WKWebView), Linux con runtime CEF in futuro | `backdrop-filter: blur() saturate()` sui pannelli; effetto finestra di sistema (Mica/Acrylic su Windows 11 via `window-vibrancy`, vibrancy su macOS) |
+| **Bilanciato** | Default su Linux WebKitGTK o GPU deboli | **Finto vetro**: lo sfondo aurora viene renderizzato una volta in versione sfocata; pannelli e bolle mostrano quella texture allineata alla loro posizione + overlay traslucido + riflessi. Aspetto quasi identico, costo di blur nullo |
+| **Prestazioni** | Scelto dall'utente o con frame time alto | Superfici semitrasparenti piatte, niente blur né glow, animazioni ridotte |
+
+Selezione automatica: piattaforma + feature detection + probe del frame time nei primi secondi;
+sovrascrivibile in Impostazioni → "Qualità effetti: Auto / Alto / Bilanciato / Prestazioni".
+
+**Nota importante**: anche nel tier Alto le **bolle** usano la tecnica del finto vetro
+(texture pre-sfocata). Il blur live è riservato a pochi pannelli grandi (barra, inspector, dock,
+dialog: massimo ~4 superfici contemporanee). Decine di `backdrop-filter` animati sono la causa
+principale di jank negli effetti glass.
+
+### 12.4 Regole di performance per il frontend
+
+1. Si animano **solo** `transform` e `opacity`; mai `width/height/top/left/filter` durante
+   un'animazione.
+2. **Un solo loop `requestAnimationFrame`** per tutto il canvas, che si **ferma** quando la
+   simulazione è stabile, la finestra non è visibile (`visibilitychange`) o c'è
+   `prefers-reduced-motion`.
+3. La simulazione di layout (d3-force) gira in un **Web Worker**; il thread UI applica solo le
+   posizioni.
+4. `will-change` solo durante le animazioni, rimosso dopo.
+5. `contain: layout paint` sui componenti isolati; liste lunghe sempre virtualizzate.
+6. Aggiornamenti di stato dal backend a lotti; nessun polling dalla UI.
+7. Font locali (nessuna rete), SVG per icone, niente librerie UI pesanti.
+8. Ogni PR che tocca il canvas include una misura con il profiler (trace o FPS overlay di
+   debug integrato, attivabile con `Ctrl+Shift+P`).
+
+### 12.5 Token di design (bozza)
+
+```css
+:root {
+  --glass-bg: rgb(255 255 255 / 0.06);
+  --glass-border: linear-gradient(135deg, rgb(255 255 255 / .35), rgb(255 255 255 / .05));
+  --glass-blur: 24px;
+  --glass-saturate: 160%;
+  --radius-panel: 20px;
+  --radius-bubble: 50%;
+  --state-ok:   oklch(0.78 0.12 155);
+  --state-run:  oklch(0.75 0.13 230);
+  --state-warn: oklch(0.82 0.14 80);
+  --state-err:  oklch(0.68 0.20 25);
+  --state-ai:   oklch(0.70 0.17 300);
+  --ease-spring: cubic-bezier(.2, .9, .25, 1.1);
+}
+```
+
+Da rifinire nella Fase 2 con una pagina "playground" del design system interna all'app.
+
+---
+
+## 13. Sicurezza e privacy
+
+- **Tauri capabilities** minime: la UI non ha accesso diretto a filesystem o shell; tutto passa
+  dai comandi Rust con validazione degli input (path dentro le radici del workspace).
+- **CSP** restrittiva, nessun contenuto remoto caricato nella webview.
+- **Nessuna shell**: comandi lanciati come programma + argomenti; nomi di branch/immagini
+  validati (niente argomenti che iniziano con `-`, uso di `--` dove serve).
+- **Segreti** solo nel keyring di sistema; mai nei log (redazione §8.5), mai nel DB in chiaro.
+- **Credenziali Docker/git**: Archimede non le legge né le salva; si affida ai credential helper
+  dell'utente.
+- **AI**: modifiche solo su branch dedicato, niente push, niente auto-approvazione di default.
+- **Nessuna telemetria**. I report di crash restano locali; l'utente può esportarli.
+
+---
+
+## 14. Qualità, test e CI
+
+| Livello | Strumenti | Cosa copre |
+|---------|-----------|------------|
+| Unit (Rust) | `cargo test` | Raggruppamento, policy, retry, classificazione errori, redazione segreti |
+| Parser errori | Fixture di **log reali** (`tests/fixtures/`) | Ogni codice errore ha almeno un log di esempio; un errore nuovo visto in uso = nuova fixture |
+| Integrazione (Rust) | Repo git temporanei creati nei test; Docker in CI Linux | Branch switch multi-repo con rollback, stash, build/push verso registry locale (`registry:2`) |
+| Unit (UI) | Vitest | Store, aggregazione stati, componenti logici |
+| E2E | WebDriver con `tauri-driver` (Windows e Linux) | Flussi principali: onboarding, menu contestuale, job, report |
+| Performance | Benchmark scansione (criterion), misure FPS manuali per tier | Budget §12.2 |
+| Lint/format | `clippy -D warnings`, `rustfmt`, ESLint, Prettier, `svelte-check` | Sempre in CI |
+
+CI su GitHub Actions con matrice **windows-latest + ubuntu-latest** (macOS dalla Fase 8): lint,
+test, build dei bundle, artefatti scaricabili per ogni PR.
+
+---
+
+## 15. Packaging e distribuzione
+
+| OS | Formati | Note |
+|----|---------|------|
+| Windows 10/11 | NSIS (`.exe`) e MSI | WebView2 incluso tramite bootstrapper; firma del codice consigliata (SmartScreen) |
+| Linux | AppImage, `.deb`, `.rpm` | Dipendenza WebKitGTK 4.1; test su Ubuntu LTS e Fedora |
+| macOS (Fase 8) | `.dmg` / `.app` | Firma e notarizzazione Apple |
+
+Aggiornamenti automatici con `tauri-plugin-updater` (manifest su GitHub Releases, firmati).
+Versionamento SemVer, changelog generato dai commit convenzionali.
+
+---
+
+## 16. Roadmap
+
+Stime indicative per una persona con supporto AI; ogni fase termina con una build installabile
+e criteri di accettazione verificabili.
+
+### Fase 0 — Fondamenta (≈ 1 settimana)
+- Workspace Cargo (`archimede-core`, `archimede-app`) + UI Svelte 5/Vite/TS.
+- tauri-specta configurato, primo comando tipizzato end-to-end.
+- CI Windows + Linux con lint, test, build.
+- Logging interno strutturato (`tracing`), percorsi config/dati, SQLite con migrazioni.
+- **Accettazione**: l'app si installa ed avvia su Windows e Linux; la CI è verde.
+
+### Fase 1 — Discovery e modello (≈ 1–2 settimane)
+- Scelta radici del workspace, scansione, regole R1–R4, rilevamento Dockerfile/compose.
+- Stato git in lettura (gix): branch, dirty, ahead/behind, remote GitHub.
+- Override utente (rinomina, unisci, dividi, sposta, escludi, gruppi) persistiti.
+- Watcher incrementale.
+- **Accettazione**: su `C:\Projects` i progetti multi-repo sono raggruppati correttamente;
+  100 repo scansionati in < 3 s; gli override sopravvivono a riscansioni e riavvii.
+
+### Fase 2 — Interfaccia liquid glass e canvas (≈ 2 settimane)
+- Design system (token, tier glass, playground interno).
+- Canvas Costellazione: bolle, simulazione in worker, zoom/morph nel progetto, breadcrumb.
+- Inspector, dock (vuoto), command palette, menu contestuale (azioni ancora non attive).
+- Onboarding e stati di degradazione strumenti.
+- **Accettazione**: budget §12.2 rispettati nei tier Alto (Windows) e Bilanciato (Linux);
+  navigazione completa da tastiera.
+
+### Fase 3 — Operation Engine, errori e git (≈ 2–3 settimane) — **cuore del prodotto**
+- Job/Step/DAG, semafori, politiche, journal, cancellazione albero processi, timeout.
+- Log store (ring buffer + file + compressione + redazione), log viewer virtualizzato.
+- Tassonomia errori, parser git, retry con backoff, ErrorReport Markdown.
+- Operazioni git: fetch, pull ff-only, branch switch singolo e multi-servizio con stash e rollback.
+- Colorazione e propagazione stati, notifiche.
+- **Accettazione**: suite di test con scenari di errore (dirty, branch mancante, lock, rete giù,
+  crash simulato a metà job) tutti gestiti con esito e report corretti; nessun job rimane
+  "in corso" dopo un riavvio.
+
+### Fase 4 — Docker build & push (≈ 2 settimane)
+- Adapter bollard (stato daemon) + CLI buildx/push.
+- Configurazione registry e strategia di tag per progetto; `archimede.toml`.
+- Build/push/build&push per servizio, progetto, gruppo; pipeline per servizio; DAG da compose.
+- Parser BuildKit (step fallito, riga Dockerfile), errori registry (auth, rate limit, 5xx).
+- "Riprova solo i falliti".
+- **Accettazione**: build & push di un progetto di ≥ 5 servizi verso un registry locale con un
+  servizio volutamente rotto → 4 pushati, 1 rosso con report che indica step e riga esatti.
+
+### Fase 5 — Antigravity headless (≈ 1–2 settimane)
+- Verifica flag/modelli sulla reference ufficiale di `agy`; `AiProvider` + `AntigravityProvider`.
+- Health check (installato, autenticato), selezione modello Claude.
+- Modalità Analisi (stream-json + output strutturato), pannello AI.
+- Modalità Fix su branch dedicato, diff viewer, accetta/scarta, iterazione, riprova operazione.
+- Analisi aggregata di progetto.
+- **Accettazione**: da un build fallito a diagnosi visibile in 1 clic; un fix proposto può
+  essere visto come diff, accettato o scartato senza lasciare residui nel repo.
+
+### Fase 6 — GitHub (≈ 1 settimana)
+- Autenticazione (`gh auth token` / keyring), stato GitHub Actions, PR del branch.
+- Run CI falliti come errori analizzabili con lo stesso flusso AI.
+- **Accettazione**: badge CI corretti e aggiornati senza superare il rate limit.
+
+### Fase 7 — Hardening e release 1.0 Windows + Linux (≈ 2 settimane)
+- Test E2E, audit prestazioni e accessibilità, gestione casi limite (path lunghi su Windows,
+  CRLF, repo enormi, submodule, worktree).
+- Installer, firma, updater, documentazione utente.
+- **Accettazione**: 1.0 pubblicata su GitHub Releases; nessun bug bloccante aperto.
+
+### Fase 8 — macOS e runtime CEF (post 1.0)
+- Build, firma e notarizzazione macOS; vibrancy nativa.
+- Valutazione di Tauri 3 + runtime CEF su Linux (tier Alto ovunque) quando stabile.
+
+### Backlog (V2 e oltre)
+- `docker compose up/down` locale e stato dei container per servizio.
+- Grafo delle dipendenze tra servizi (da compose, env, import) visualizzato sul canvas.
+- Provider AI alternativi (Claude Code CLI), analisi automatica opzionale a ogni errore.
+- Monorepo come progetto multi-servizio (R3 esteso).
+- Più registry per progetto, firma delle immagini, scansione vulnerabilità.
+- Suggerimento di repo mancanti dall'organizzazione GitHub.
+- Profili di operazione salvati ("Release Shop": pull → build → push di 5 servizi specifici).
+- CLI `archimede` riusando `archimede-core`.
+
+### Definizione di MVP
+Fasi 0–5: discovery + canvas glass + engine con gestione errori + git + Docker + Antigravity.
+È il minimo che realizza la promessa centrale: *vedo tutto, agisco per livello, ogni errore è
+catturato, colorato e analizzabile con Claude*.
+
+---
+
+## 17. Rischi e mitigazioni
+
+| Rischio | Impatto | Probabilità | Mitigazione |
+|---------|---------|-------------|-------------|
+| Blur lento/assente su Linux WebKitGTK | Estetica degradata | Alta | Tier Bilanciato (finto vetro) come default Linux; runtime CEF in futuro |
+| CLI Antigravity cambia flag/output | Integrazione AI rotta | Media | Adapter isolato, health check con versione, test sull'output, provider alternativi |
+| Modelli Claude non disponibili sul piano dell'utente | AI non utilizzabile | Media | Health check chiaro, fallback su modello disponibile scelto dall'utente |
+| Output di Docker/git non riconosciuto | Errore classificato `*_UNKNOWN` | Media | Report comunque completo; fixture e parser aggiunti iterativamente |
+| Operazioni multi-repo lasciano stato misto | Confusione | Media | Preflight, transazionalità, rollback, stash tracciati |
+| Differenze Windows/Linux (path, processi, CRLF) | Bug specifici di OS | Media | CI su entrambi, astrazione process runner, test con path lunghi e spazi |
+| Tauri 3 introduce breaking change | Lavoro di migrazione | Media | `archimede-core` indipendente da Tauri; migrazione solo nello strato app |
+| Prestazioni del canvas con molti nodi | Jank | Bassa | Worker, transform-only, budget misurati, tier Prestazioni |
+
+---
+
+## 18. Decisioni aperte
+
+Da chiudere all'inizio della fase indicata:
+
+| # | Decisione | Fase | Proposta |
+|---|-----------|------|----------|
+| D1 | Registry di default | 4 | Nessun default globale: impostato per progetto (es. `ghcr.io/<utente>`) |
+| D2 | Strategia di tag di default | 4 | `<branch>-<sha7>` + `latest` opzionale |
+| D3 | Distribuzioni Linux di riferimento | 7 | Ubuntu 24.04 LTS e Fedora ultima |
+| D4 | Licenza e repository (pubblico/privato) | 0 | Da decidere |
+| D5 | Lingua dell'interfaccia | 2 | Italiano + inglese con i18n fin dall'inizio |
+| D6 | Analisi AI automatica a ogni errore | 5 | Disattivata di default (consumo di quota), attivabile |
+
+---
+
+## 19. Fonti
+
+- Tauri — Linux graphics issues (WebKitGTK, DMABUF, NVIDIA): https://v2.tauri.app/develop/debug/linux-graphics/
+- WebKit Bug 303811 — `backdrop-filter` non funzionante con il workaround DMABUF: https://bugs.webkit.org/show_bug.cgi?id=303811
+- Tauri 3 — runtime Chromium Embedded Framework (alpha): https://v3.tauri.app/develop/cef/
+- Release `tauri-runtime-cef` v3.0.0-alpha.6: https://github.com/tauri-apps/tauri/releases/tag/tauri-runtime-cef-v3.0.0-alpha.6
+- Antigravity CLI — Headless mode: https://antigravity.google/docs/cli/headless/
+- Antigravity CLI — Command reference: https://antigravity.google/docs/cli/reference/
+- Antigravity — Scelta del modello: https://antigravity.google/docs/models
