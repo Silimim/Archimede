@@ -1,0 +1,11 @@
+# Generati o gestiti da altri strumenti
+node_modules/
+target/
+ui/dist/
+package-lock.json
+ui/src/lib/bindings.ts
+crates/archimede-app/gen/
+crates/archimede-app/icons/
+
+# Documentazione scritta a mano (tabelle allineate)
+*.md
