@@ -14,9 +14,12 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
 ## Struttura
 
 - `crates/archimede-core` — libreria senza Tauri: percorsi (`paths`), logging (`logging`),
-  SQLite + migrazioni (`store`, script in `store/sql/NNNN_nome.sql`), scheletri dei moduli
-  di dominio (`discovery`, `model`, `engine`, `process`, `adapters/*`, `errors`).
-- `crates/archimede-app` — shell Tauri 2: comandi IPC in `src/commands.rs`, capability in
+  SQLite + migrazioni (`store`, script in `store/sql/NNNN_nome.sql`), modello di dominio
+  (`model`: albero, health, git, Docker, override), discovery (`discovery`: scansione,
+  regole R1–R4, `archimede.toml`, watcher, `Workspace` che tiene stato e cache), adapter in
+  lettura (`adapters/git` con gix, `adapters/github`); scheletri `engine`, `process`, `errors`.
+- `crates/archimede-app` — shell Tauri 2: comandi IPC in `src/commands.rs`, eventi verso la
+  UI in `src/events.rs` (`tree_changed`, `node_health_changed`), capability in
   `capabilities/`, configurazione in `tauri.conf.json`.
 - `ui/` — Svelte 5 + Vite + TS (SPA). `ui/src/lib/bindings.ts` è **generato** da tauri-specta.
 - `package.json` sta alla radice (così la CLI di Tauri trova sia `ui/` sia il crate app).
@@ -38,6 +41,7 @@ npm run check:rust       # cargo fmt --check + clippy -D warnings
 npm run test:rust        # cargo test --workspace
 npm run verify           # tutto quanto sopra (tranne la build)
 npm run bindings         # rigenera ui/src/lib/bindings.ts
+cargo bench -p archimede-core --bench scan   # benchmark scansione (100 repo)
 npm run format           # Prettier + cargo fmt
 ```
 
@@ -49,6 +53,8 @@ npm run format           # Prettier + cargo fmt
   generato (la CI fallisce se non è aggiornato).
 - Tipi esposti alla UI: `#[derive(Serialize, specta::Type)]` con `#[serde(rename_all = "camelCase")]`.
 - Errori verso la UI: `CommandError { code, message }` con codici stabili (§8.3).
+- ID dei nodi: percorsi normalizzati (`discovery::pathkey`), stabili tra scansioni e riavvii;
+  gli override sono indicizzati così e non vengono mai cancellati se orfani (§5).
 - Migrazioni: mai modificare una migrazione già pubblicata, aggiungerne una nuova con
   versione successiva in `store/migrations.rs`.
 - Dati in `ARCHIMEDE_HOME` se impostata (sviluppo/test), altrimenti cartelle standard

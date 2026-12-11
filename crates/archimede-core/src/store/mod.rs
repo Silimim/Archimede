@@ -5,6 +5,7 @@
 //! automaticamente all'apertura.
 
 pub mod migrations;
+pub mod workspace;
 
 use std::path::Path;
 use std::time::Duration;

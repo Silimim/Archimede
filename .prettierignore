@@ -7,5 +7,8 @@ ui/src/lib/bindings.ts
 crates/archimede-app/gen/
 crates/archimede-app/icons/
 
+# Worktree locali degli agenti
+.claude/
+
 # Documentazione scritta a mano (tabelle allineate)
 *.md
