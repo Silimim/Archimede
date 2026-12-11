@@ -6,6 +6,7 @@
 mod commands;
 mod events;
 mod state;
+mod window_effects;
 
 use tauri::Manager;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
@@ -39,6 +40,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::list_overrides,
             commands::remove_override,
             commands::open_on_github,
+            commands::open_in_file_manager,
+            commands::detect_tools,
+            commands::set_window_effect,
         ])
         .events(collect_events![TreeChanged, NodeHealthChanged])
 }
@@ -129,6 +133,9 @@ mod tests {
             "applyOverride",
             "treeChanged",
             "nodeHealthChanged",
+            "detectTools",
+            "setWindowEffect",
+            "openInFileManager",
         ] {
             assert!(content.contains(name), "{name} manca nei binding");
         }

@@ -37,6 +37,22 @@ export const commands = {
 	 * predefinito. L'URL è ricavato dal remote del repository, mai passato dalla UI.
 	 */
 	openOnGithub: (serviceId: string, branch: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("open_on_github", { serviceId, branch }, options)),
+	/**
+	 * Apre la cartella di un servizio o di un progetto nel file manager del sistema. Il
+	 * percorso è ricavato dall'albero del workspace, mai passato dalla UI.
+	 */
+	openInFileManager: (nodeId: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("open_in_file_manager", { nodeId }, options)),
+	/**
+	 * Rileva gli strumenti esterni (git, docker, agy, gh): presenza nel `PATH` e, per
+	 * Docker, se il demone sembra avviato. Non lancia processi.
+	 */
+	detectTools: (options?: InvokeOptions) => typedError<ToolStatus_Serialize[], CommandError>(__TAURI_INVOKE("detect_tools", undefined, options)),
+	/**
+	 * Applica un effetto di sistema dietro la finestra (Mica su Windows 11) per il tier
+	 * "Alto". Comando sincrono: Tauri lo esegue sul thread principale, come richiesto
+	 * dalle API della finestra.
+	 */
+	setWindowEffect: (effect: WindowEffect, dark: boolean, options?: InvokeOptions) => __TAURI_INVOKE<WindowEffectOutcome_Serialize>("set_window_effect", { effect, dark }, options),
 };
 
 /** Events */
@@ -126,6 +142,15 @@ export type CommandError = {
 	/**  Messaggio leggibile. */
 	message: string,
 };
+
+/**  Stato del demone Docker, ricavato senza lanciare processi. */
+export type DaemonState = 
+/**  Il socket (o la named pipe) del demone esiste. */
+"running" | 
+/**  Il socket non esiste: Docker non è avviato. */
+"stopped" | 
+/**  Non verificabile (es. `DOCKER_HOST` remoto via TCP). */
+"unknown";
 
 /**
  *  Un'immagine Docker costruibile dal servizio.
@@ -942,6 +967,44 @@ export type ServiceOverrideView_Serialize = {
 	orphan: OrphanReason | null,
 };
 
+/**  Strumento esterno. */
+export type ToolId = 
+/**  CLI di git. */
+"git" | 
+/**  CLI di Docker. */
+"docker" | 
+/**  Antigravity CLI. */
+"agy" | 
+/**  GitHub CLI. */
+"gh";
+
+/**  Esito del rilevamento di uno strumento. */
+export type ToolStatus = ToolStatus_Serialize | ToolStatus_Deserialize;
+
+/**  Esito del rilevamento di uno strumento. */
+export type ToolStatus_Deserialize = {
+	/**  Strumento. */
+	id: ToolId,
+	/**  L'eseguibile è nel `PATH`. */
+	found: boolean,
+	/**  Percorso dell'eseguibile trovato. */
+	path?: string | null,
+	/**  Solo per Docker: stato del demone. */
+	daemon?: DaemonState | null,
+};
+
+/**  Esito del rilevamento di uno strumento. */
+export type ToolStatus_Serialize = {
+	/**  Strumento. */
+	id: ToolId,
+	/**  L'eseguibile è nel `PATH`. */
+	found: boolean,
+	/**  Percorso dell'eseguibile trovato. */
+	path: string | null,
+	/**  Solo per Docker: stato del demone. */
+	daemon: DaemonState | null,
+};
+
 /**  La struttura dell'albero è cambiata: la UI rilegge l'albero. */
 export type TreeChange = {
 	/**  Nuova revisione. */
@@ -963,6 +1026,37 @@ export type TreeChangeReason =
 
 /**  La struttura dell'albero del workspace è cambiata: la UI rilegge l'albero. */
 export type TreeChanged = TreeChange;
+
+/**  Effetto richiesto dalla UI. */
+export type WindowEffect = 
+/**  Nessun effetto: la finestra mostra solo lo sfondo disegnato dalla UI. */
+"none" | 
+/**  Mica (Windows 11 22H2+): sfondo del desktop sfocato e tinto, costo trascurabile. */
+"mica" | 
+/**
+ *  Acrylic (Windows 10/11): più trasparente, ma lento durante spostamento e
+ *  ridimensionamento su alcune build. Non scelto in automatico.
+ */
+"acrylic";
+
+/**  Esito dell'applicazione di un effetto. */
+export type WindowEffectOutcome = WindowEffectOutcome_Serialize | WindowEffectOutcome_Deserialize;
+
+/**  Esito dell'applicazione di un effetto. */
+export type WindowEffectOutcome_Deserialize = {
+	/**  Effetto effettivamente attivo. */
+	applied: WindowEffect,
+	/**  Perché l'effetto richiesto non è stato applicato. */
+	reason?: string | null,
+};
+
+/**  Esito dell'applicazione di un effetto. */
+export type WindowEffectOutcome_Serialize = {
+	/**  Effetto effettivamente attivo. */
+	applied: WindowEffect,
+	/**  Perché l'effetto richiesto non è stato applicato. */
+	reason: string | null,
+};
 
 /**  Una cartella radice indicata dall'utente (es. `C:\Projects`). */
 export type WorkspaceRoot = {

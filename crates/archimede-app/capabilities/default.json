@@ -16,6 +16,9 @@
     "allow-apply-override",
     "allow-list-overrides",
     "allow-remove-override",
-    "allow-open-on-github"
+    "allow-open-on-github",
+    "allow-open-in-file-manager",
+    "allow-detect-tools",
+    "allow-set-window-effect"
   ]
 }

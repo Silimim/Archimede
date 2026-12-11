@@ -14,6 +14,9 @@ fn main() {
         "list_overrides",
         "remove_override",
         "open_on_github",
+        "open_in_file_manager",
+        "detect_tools",
+        "set_window_effect",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("errore nella build di Tauri");
