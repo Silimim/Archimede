@@ -88,7 +88,7 @@
           <dd>
             {formatScanTime(tree?.scannedAtMs ?? null)}
             {#if tree?.scanDurationMs != null}<span class="muted">
-                · {tree.scanDurationMs} ms
+                · {Math.round(tree.scanDurationMs)} ms
               </span>{/if}
           </dd>
           {#if (tree?.orphanOverrides ?? 0) > 0}
