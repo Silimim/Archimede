@@ -1,0 +1,467 @@
+<script lang="ts" module>
+  export const INSPECTOR_WIDTH = 344;
+</script>
+
+<script lang="ts">
+  import { Spring } from 'svelte/motion';
+  import { settle } from '../glass/motion';
+  import { findNode, nodeKey, serviceKey } from '../canvas/scene';
+  import Button from '../glass/Button.svelte';
+  import GlassPanel from '../glass/GlassPanel.svelte';
+  import Icon from '../glass/Icon.svelte';
+  import StateBadge from '../glass/StateBadge.svelte';
+  import { t, tn, type MessageKey } from '../i18n';
+  import { nav } from '../stores/navigation.svelte';
+  import { settings } from '../stores/settings.svelte';
+  import { tools } from '../stores/tools.svelte';
+  import { ui } from '../stores/ui.svelte';
+  import { workspace } from '../stores/workspace.svelte';
+  import { formatScanTime, gitSummary, originLabel, reasonLabel } from '../workspace';
+  import { runAction } from '../actions/run';
+
+  const ref = $derived(
+    workspace.tree && nav.selectedId ? findNode(workspace.tree, nav.selectedId) : null,
+  );
+  const open = $derived(ui.inspectorOpen);
+  const slide = new Spring(0, { stiffness: 0.14, damping: 0.86 });
+
+  $effect(() => {
+    void settle(slide.set(open ? 0 : INSPECTOR_WIDTH + 24, { instant: settings.reducedMotion }));
+  });
+
+  const aiReason = $derived(
+    tools.health('agy') === 'missing' ? t('reason.agyMissing') : t('inspector.noErrorYet'),
+  );
+
+  function openActions(button: HTMLElement): void {
+    if (!ref) return;
+    const id = nodeKey(ref);
+    const rect = button.getBoundingClientRect();
+    ui.menu = { nodeId: id, x: rect.left, y: rect.top - 8, returnFocus: button };
+  }
+
+  function short(hash: string | null): string {
+    return hash ? hash.slice(0, 7) : '—';
+  }
+</script>
+
+<div class="wrap" style:transform="translateX({slide.current}px)" inert={!open} aria-hidden={!open}>
+  <GlassPanel live={open} tag="aside" class="inspector" aria-label={t('inspector.label')}>
+    <header>
+      {#if ref}
+        <div class="title">
+          <span class="kind">{t(`kind.${ref.kind}` as MessageKey)}</span>
+          <h2>
+            {ref.kind === 'group'
+              ? ref.group.name
+              : ref.kind === 'project'
+                ? ref.project.name
+                : ref.service.name}
+          </h2>
+        </div>
+      {:else}
+        <div class="title">
+          <span class="kind">{t('inspector.workspace')}</span>
+          <h2>{t('inspector.overview')}</h2>
+        </div>
+      {/if}
+      <Button
+        variant="ghost"
+        size="sm"
+        icon="close"
+        iconOnly
+        onclick={() => (ui.inspectorOpen = false)}
+      >
+        {t('inspector.close')}
+      </Button>
+    </header>
+
+    <div class="content">
+      {#if !ref}
+        {@const tree = workspace.tree}
+        <dl class="facts">
+          <dt>{t('inspector.projects')}</dt>
+          <dd>{workspace.projectCount}</dd>
+          <dt>{t('inspector.services')}</dt>
+          <dd>{workspace.serviceCount}</dd>
+          <dt>{t('inspector.lastScan')}</dt>
+          <dd>
+            {formatScanTime(tree?.scannedAtMs ?? null)}
+            {#if tree?.scanDurationMs != null}<span class="muted">
+                · {tree.scanDurationMs} ms
+              </span>{/if}
+          </dd>
+          {#if (tree?.orphanOverrides ?? 0) > 0}
+            <dt>{t('inspector.orphans')}</dt>
+            <dd><StateBadge state="warning" label={String(tree?.orphanOverrides)} /></dd>
+          {/if}
+        </dl>
+        <p class="hint">{t('inspector.hint')}</p>
+      {:else}
+        {@const health =
+          ref.kind === 'group'
+            ? ref.group.health
+            : ref.kind === 'project'
+              ? ref.project.health
+              : ref.service.health}
+        <section aria-label={t('inspector.state')}>
+          <div class="state-row">
+            <StateBadge state={health.state} />
+            {#if ref.kind !== 'service'}
+              <span class="muted">
+                {tn(
+                  'count.services',
+                  Object.values(health.counts).reduce((a, b) => a + b, 0),
+                )}
+              </span>
+            {/if}
+          </div>
+          {#if health.reasons.length > 0}
+            <ul class="reasons">
+              {#each health.reasons as reason, i (i)}
+                <li><Icon name="info" size={14} />{reasonLabel(reason)}</li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+
+        {#if ref.kind === 'group'}
+          {@const ids = new Set(ref.group.projectIds)}
+          <section>
+            <h3>{t('inspector.projects')}</h3>
+            <ul class="list">
+              {#each workspace.tree?.projects.filter((p) => ids.has(p.id)) ?? [] as p (p.id)}
+                <li>
+                  <button
+                    type="button"
+                    onclick={() => workspace.tree && nav.reveal(workspace.tree, p.id)}
+                  >
+                    <StateBadge state={p.health.state} compact />
+                    <span class="grow">{p.name}</span>
+                    <span class="muted">{p.services.length}</span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {:else if ref.kind === 'project'}
+          {@const p = ref.project}
+          <dl class="facts">
+            <dt>{t('inspector.origin')}</dt>
+            <dd>{originLabel(p.origin)}</dd>
+            {#if p.anchorPath}
+              <dt>{t('inspector.folder')}</dt>
+              <dd class="mono path">{p.anchorPath}</dd>
+            {/if}
+            {#if p.registry}
+              <dt>{t('inspector.registry')}</dt>
+              <dd class="mono">{p.registry}</dd>
+            {/if}
+          </dl>
+          <section>
+            <h3>{t('inspector.services')}</h3>
+            <ul class="list">
+              {#each p.services as s (s.id)}
+                <li>
+                  <button
+                    type="button"
+                    onclick={() => workspace.tree && nav.reveal(workspace.tree, serviceKey(s.id))}
+                  >
+                    <StateBadge state={s.health.state} compact />
+                    <span class="grow">{s.name}</span>
+                    <span class="muted mono small">{s.git?.branch ?? ''}</span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {:else}
+          {@const s = ref.service}
+          {@const git = s.git}
+          <dl class="facts">
+            <dt>{t('inspector.folder')}</dt>
+            <dd class="mono path">{s.path}</dd>
+            <dt>{t('inspector.project')}</dt>
+            <dd>{ref.project.name}</dd>
+          </dl>
+          <section>
+            <h3><Icon name="branch" size={14} /> Git</h3>
+            {#if git}
+              <dl class="facts">
+                <dt>{t('inspector.branch')}</dt>
+                <dd class="mono">{git.branch ?? (git.detached ? t('inspector.detached') : '—')}</dd>
+                <dt>HEAD</dt>
+                <dd class="mono">{short(git.head)}</dd>
+                <dt>{t('inspector.upstream')}</dt>
+                <dd class="mono">{git.upstream ?? t('inspector.noUpstream')}</dd>
+                {#if git.upstream}
+                  <dt>{t('inspector.aheadBehind')}</dt>
+                  <dd class="mono">↑{git.ahead ?? 0} ↓{git.behind ?? 0}</dd>
+                {/if}
+                <dt>{t('inspector.workingTree')}</dt>
+                <dd>
+                  {#if git.dirty}
+                    <StateBadge state="warning" label={t('inspector.dirty')} />
+                  {:else}
+                    <StateBadge state="idle" label={t('inspector.clean')} />
+                  {/if}
+                </dd>
+                {#if git.remoteUrl}
+                  <dt>{t('inspector.remote')}</dt>
+                  <dd class="mono path">{git.remoteUrl}</dd>
+                {/if}
+              </dl>
+            {:else}
+              <p class="muted">{s.gitError ?? gitSummary(s)}</p>
+            {/if}
+          </section>
+          <section>
+            <h3><Icon name="docker" size={14} /> {t('inspector.dockerTargets')}</h3>
+            {#if s.dockerTargets.length === 0}
+              <p class="muted">{t('inspector.noDocker')}</p>
+            {:else}
+              <ul class="targets">
+                {#each s.dockerTargets as target (target.name + target.dockerfile)}
+                  <li>
+                    <span class="strong">{target.name}</span>
+                    <span class="mono small muted">{target.dockerfile} · {target.context}</span>
+                    {#if target.image}<span class="mono small">{target.image}</span>{/if}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </section>
+          <section>
+            <h3><Icon name="log" size={14} /> {t('inspector.jobs')}</h3>
+            <p class="muted">{t('inspector.noJobs')}</p>
+          </section>
+          <section>
+            <h3><Icon name="error" size={14} /> {t('inspector.lastError')}</h3>
+            <p class="muted">{t('inspector.noError')}</p>
+            <Button size="sm" icon="sparkle" disabled aria-describedby="inspector-ai-reason">
+              {t('inspector.analyze')}
+            </Button>
+            <p id="inspector-ai-reason" class="muted small reason">{aiReason}</p>
+          </section>
+        {/if}
+      {/if}
+    </div>
+
+    {#if ref}
+      <footer>
+        <Button
+          size="sm"
+          icon="command"
+          onclick={(e) => openActions(e.currentTarget)}
+          aria-haspopup="menu"
+        >
+          {t('inspector.actions')}
+        </Button>
+        {#if ref.kind === 'service' && ref.service.git?.github}
+          <Button
+            size="sm"
+            variant="ghost"
+            icon="github"
+            onclick={() => runAction('openGithub', serviceKey(ref.service.id))}
+          >
+            GitHub
+          </Button>
+        {/if}
+      </footer>
+    {/if}
+  </GlassPanel>
+</div>
+
+<style>
+  .wrap {
+    position: absolute;
+    top: 74px;
+    right: 10px;
+    bottom: 70px;
+    width: 344px;
+    z-index: var(--z-chrome);
+    display: flex;
+  }
+
+  .wrap[aria-hidden='true'] {
+    pointer-events: none;
+  }
+
+  .wrap :global(.inspector) {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    border-radius: 18px;
+    overflow: hidden;
+  }
+
+  header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-4) var(--space-4) var(--space-2);
+  }
+
+  .title {
+    min-width: 0;
+  }
+
+  .kind {
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: var(--tracking-caps);
+    text-transform: uppercase;
+    color: var(--text-faint);
+  }
+
+  h2 {
+    margin: 2px 0 0;
+    font-size: var(--text-xl);
+    font-weight: var(--weight-semibold);
+    letter-spacing: var(--tracking-tight);
+    overflow-wrap: anywhere;
+  }
+
+  .content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0 var(--space-4) var(--space-4);
+    contain: layout paint;
+  }
+
+  section {
+    padding: var(--space-3) 0;
+    border-top: 1px solid var(--line);
+  }
+
+  section:first-child {
+    border-top: none;
+  }
+
+  h3 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    color: var(--text-muted);
+  }
+
+  .state-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .reasons {
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+  }
+
+  .reasons li {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+    padding: 2px 0;
+  }
+
+  .facts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px var(--space-3);
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  dt {
+    color: var(--text-faint);
+  }
+
+  dd {
+    margin: 0;
+    min-width: 0;
+  }
+
+  .path {
+    overflow-wrap: anywhere;
+  }
+
+  .list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .list button {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    height: 32px;
+    padding: 0 6px;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    font-size: var(--text-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .list button:hover {
+    background: var(--hover);
+  }
+
+  .grow {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .targets {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .targets li {
+    display: grid;
+    gap: 2px;
+    font-size: var(--text-sm);
+  }
+
+  .strong {
+    font-weight: var(--weight-semibold);
+  }
+
+  .muted {
+    color: var(--text-muted);
+  }
+
+  .small {
+    font-size: var(--text-xs);
+  }
+
+  .hint {
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+  }
+
+  footer {
+    display: flex;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border-top: 1px solid var(--line);
+  }
+
+  .reason {
+    margin: var(--space-2) 0 0;
+  }
+</style>
