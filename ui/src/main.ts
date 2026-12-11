@@ -1,6 +1,7 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
-import './app.css';
+import './lib/glass/fonts.css';
+import './lib/glass/tokens.css';
 
 const target = document.getElementById('app');
 if (!target) {

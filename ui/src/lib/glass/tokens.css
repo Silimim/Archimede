@@ -1,0 +1,350 @@
+/*
+ * Design system "liquid glass" di Archimede (§12): token, temi e tier del vetro.
+ *
+ * Il tema è in `html[data-theme]` (dark | light), il tier in `html[data-tier]`
+ * (alto | bilanciato | prestazioni), il movimento in `html[data-motion]` (full | reduced).
+ * Regola d'oro (§12.4): si animano solo `transform` e `opacity`.
+ */
+
+:root {
+  /* Spaziatura (scala 4 px) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  /* Tipografia */
+  --font-ui: 'Inter Variable', 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif;
+  --font-mono:
+    'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --text-xs: 0.6875rem; /* 11 */
+  --text-sm: 0.78125rem; /* 12.5 */
+  --text-md: 0.875rem; /* 14 */
+  --text-lg: 1rem; /* 16 */
+  --text-xl: 1.25rem; /* 20 */
+  --text-2xl: 1.75rem; /* 28 */
+  --text-3xl: 2.25rem; /* 36 */
+  --weight-regular: 420;
+  --weight-medium: 520;
+  --weight-semibold: 620;
+  --weight-bold: 720;
+  --tracking-tight: -0.011em;
+  --tracking-caps: 0.06em;
+
+  /* Forme */
+  --radius-panel: 20px;
+  --radius-card: 14px;
+  --radius-control: 10px;
+  --radius-pill: 999px;
+  --radius-bubble: 50%;
+
+  /* Vetro (§12.5, rifinito) */
+  --glass-blur: 24px;
+  --glass-saturate: 160%;
+
+  /* Movimento */
+  --ease-spring: cubic-bezier(0.2, 0.9, 0.25, 1.1);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 150ms;
+  --dur-med: 240ms;
+  --dur-slow: 350ms;
+
+  /* Livelli */
+  --z-canvas: 0;
+  --z-chrome: 10;
+  --z-overlay: 100;
+  --z-menu: 200;
+  --z-tooltip: 300;
+  --z-debug: 400;
+
+  /* Texture generate a runtime (aurora.ts): sfondo sfocato e grana. */
+  --aurora-blur-img: none;
+  --noise-img: none;
+  --vw: 100vw;
+  --vh: 100vh;
+}
+
+/* ---------------------------------------------------------------- Tema scuro (default) */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-base: oklch(0.17 0.028 272);
+  --bg-elevated: oklch(0.22 0.03 272);
+  --text: oklch(0.96 0.008 265);
+  --text-muted: oklch(0.78 0.018 265);
+  --text-faint: oklch(0.64 0.02 265);
+  --text-on-accent: oklch(0.18 0.03 250);
+  --accent: oklch(0.8 0.11 225);
+  --accent-strong: oklch(0.86 0.12 220);
+  --line: rgb(255 255 255 / 0.09);
+  --line-strong: rgb(255 255 255 / 0.16);
+  --hover: rgb(255 255 255 / 0.07);
+  --active: rgb(255 255 255 / 0.11);
+  --field: rgb(0 0 0 / 0.22);
+
+  --glass-bg: rgb(255 255 255 / 0.065);
+  --glass-fake-tint: rgb(255 255 255 / 0.075);
+  /* Materiale denso per menu, palette e dialog: testo sopra contenuto in movimento. */
+  --glass-bg-dense: rgb(26 24 46 / 0.74);
+  --glass-fake-tint-dense: rgb(26 24 46 / 0.5);
+  --glass-flat: oklch(0.235 0.03 272 / 0.96);
+  --glass-edge-hi: rgb(255 255 255 / 0.34);
+  --glass-edge-lo: rgb(255 255 255 / 0.045);
+  --glass-shadow: 0 28px 70px -24px rgb(0 0 0 / 0.6), 0 2px 8px rgb(0 0 0 / 0.22);
+  --glass-noise-opacity: 0.05;
+  --glass-specular: rgb(255 255 255 / 0.16);
+
+  --bubble-tint: rgb(255 255 255 / 0.06);
+  --bubble-rim: rgb(255 255 255 / 0.22);
+  --bubble-shade: rgb(10 6 30 / 0.42);
+  --bubble-highlight: rgb(255 255 255 / 0.5);
+
+  --state-ok: oklch(0.78 0.12 155);
+  --state-run: oklch(0.75 0.13 230);
+  --state-warn: oklch(0.82 0.14 80);
+  --state-err: oklch(0.68 0.2 25);
+  --state-ai: oklch(0.72 0.17 300);
+  --state-unknown: oklch(0.7 0.02 265);
+  --state-err-glow: oklch(0.68 0.2 25 / 0.45);
+
+  --focus-ring: 0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent);
+}
+
+/* ----------------------------------------------------------------------- Tema chiaro */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg-base: oklch(0.955 0.012 265);
+  --bg-elevated: oklch(0.99 0.004 265);
+  --text: oklch(0.24 0.03 268);
+  --text-muted: oklch(0.43 0.03 268);
+  --text-faint: oklch(0.55 0.025 268);
+  --text-on-accent: oklch(0.99 0.005 250);
+  --accent: oklch(0.52 0.15 250);
+  --accent-strong: oklch(0.45 0.16 255);
+  --line: rgb(20 20 60 / 0.1);
+  --line-strong: rgb(20 20 60 / 0.18);
+  --hover: rgb(20 20 60 / 0.06);
+  --active: rgb(20 20 60 / 0.1);
+  --field: rgb(255 255 255 / 0.6);
+
+  --glass-bg: rgb(255 255 255 / 0.42);
+  --glass-fake-tint: rgb(255 255 255 / 0.46);
+  --glass-bg-dense: rgb(250 250 255 / 0.8);
+  --glass-fake-tint-dense: rgb(250 250 255 / 0.62);
+  --glass-flat: oklch(0.985 0.006 265 / 0.96);
+  --glass-edge-hi: rgb(255 255 255 / 0.95);
+  --glass-edge-lo: rgb(255 255 255 / 0.25);
+  --glass-shadow: 0 24px 60px -26px rgb(40 40 90 / 0.35), 0 2px 8px rgb(40 40 90 / 0.08);
+  --glass-noise-opacity: 0.035;
+  --glass-specular: rgb(255 255 255 / 0.6);
+
+  --bubble-tint: rgb(255 255 255 / 0.4);
+  --bubble-rim: rgb(255 255 255 / 0.9);
+  --bubble-shade: rgb(60 60 120 / 0.14);
+  --bubble-highlight: rgb(255 255 255 / 0.9);
+
+  --state-ok: oklch(0.58 0.14 155);
+  --state-run: oklch(0.56 0.15 240);
+  --state-warn: oklch(0.64 0.15 70);
+  --state-err: oklch(0.56 0.21 25);
+  --state-ai: oklch(0.54 0.2 300);
+  --state-unknown: oklch(0.58 0.02 265);
+  --state-err-glow: oklch(0.6 0.2 25 / 0.3);
+}
+
+/* ------------------------------------------------------------------------------ Base */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+html {
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: var(--weight-regular);
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg-base);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+  font-optical-sizing: auto;
+}
+
+/* Sfondo "aurora": gradienti statici generati da aurora.ts (costo nullo a riposo). */
+body {
+  background: var(--aurora, var(--bg-base));
+}
+
+/* Tier Alto con Mica: lo sfondo lascia intravedere l'effetto di sistema. */
+:root[data-window-effect='mica'] {
+  background: transparent;
+}
+
+:root[data-window-effect='mica'] body {
+  background: var(--aurora-translucent, transparent);
+}
+
+#app {
+  height: 100%;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+code,
+kbd,
+pre,
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 0.4em;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+::selection {
+  background: color-mix(in oklch, var(--accent) 40%, transparent);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* --------------------------------------------------------------------------- Vetro */
+
+/*
+ * Superficie di vetro. Il riempimento dipende dal tier:
+ * - alto + data-live: blur live (solo pannelli grandi, massimo ~4 superfici);
+ * - alto senza slot live, bilanciato: finto vetro (texture sfocata allineata);
+ * - prestazioni: superficie piatta semitrasparente.
+ * `--fg-x/--fg-y` (posizione dell'elemento nella finestra) sono scritti da fakeGlass.
+ */
+.glass {
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--radius-panel);
+  box-shadow: var(--glass-shadow);
+  background-color: var(--glass-fake-tint);
+  background-image:
+    linear-gradient(var(--glass-fake-tint), var(--glass-fake-tint)), var(--aurora-blur-img);
+  background-size:
+    auto,
+    var(--vw) var(--vh);
+  background-position:
+    0 0,
+    calc(var(--fg-x, 0px) * -1) calc(var(--fg-y, 0px) * -1);
+  background-repeat: no-repeat;
+}
+
+/* Bordo interno di 1 px con riflesso speculare in alto a sinistra + grana anti-banding. */
+.glass::before,
+.glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.glass::before {
+  padding: 1px;
+  background: linear-gradient(135deg, var(--glass-edge-hi), var(--glass-edge-lo) 45%);
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  -webkit-mask-composite: xor;
+  z-index: 1;
+}
+
+.glass::after {
+  background-image: var(--noise-img);
+  background-size: 128px 128px;
+  opacity: var(--glass-noise-opacity);
+  mix-blend-mode: overlay;
+  z-index: -1;
+}
+
+/*
+ * Blur live solo senza effetto finestra: con Mica/Acrylic WebView2 non applica
+ * `backdrop-filter` (verificato su Windows 11), quindi i pannelli restano in finto vetro.
+ */
+:root[data-tier='alto'][data-window-effect='none'] .glass[data-live='true'] {
+  background-color: var(--glass-bg);
+  background-image: none;
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+/* Variante densa: stessa resa, più opaca e più sfocata (leggibilità sopra le bolle). */
+.glass.dense {
+  --glass-bg: var(--glass-bg-dense);
+  --glass-fake-tint: var(--glass-fake-tint-dense);
+  --glass-blur: 40px;
+}
+
+:root[data-tier='prestazioni'] .glass {
+  background: var(--glass-flat);
+  box-shadow:
+    0 1px 0 var(--line),
+    0 8px 24px -16px rgb(0 0 0 / 0.5);
+}
+
+:root[data-tier='prestazioni'] .glass::after {
+  display: none;
+}
+
+/* ------------------------------------------------------------------- Movimento ridotto */
+:root[data-motion='reduced'] *,
+:root[data-motion='reduced'] *::before,
+:root[data-motion='reduced'] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}
+
+/* Scrollbar sobrie */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
