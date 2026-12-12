@@ -18,10 +18,25 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
   (`model`: albero, health, git, Docker, override), discovery (`discovery`: scansione,
   regole R1–R4, `archimede.toml`, watcher, `Workspace` che tiene stato e cache), adapter in
   lettura (`adapters/git` con gix, `adapters/github`), rilevamento strumenti (`tools`: git,
-  docker, agy, gh nel PATH e stato del daemon Docker senza avviare processi); scheletri
-  `engine`, `process`, `errors`.
-- `crates/archimede-app` — shell Tauri 2: comandi IPC in `src/commands.rs`, eventi verso la
-  UI in `src/events.rs` (`tree_changed`, `node_health_changed`), capability in
+  docker, agy, gh nel PATH e stato del daemon Docker senza avviare processi).
+  Fase 3: `errors` (tassonomia §8.3, parser git con fixture reali in `tests/fixtures/git`,
+  ErrorReport Markdown §8.6), `process` (runner tokio + process-wrap: Job Object/process
+  group, streaming a righe, timeout, terminazione dell'albero), `logs` (ring buffer + file
+  per step in `<data>/runs/<jobId>/`, compressione, redazione dei segreti §8.5, retention),
+  `adapters/git/cli.rs` (azioni via CLI `git` con ambiente non interattivo) e `engine`:
+  modello Job/Step (`model`), configurazione `[engine]` di `config.toml` (`config`),
+  journal SQLite scritto prima di ogni transizione (`journal`, migrazione `0003_jobs`),
+  preflight e piano (`plan`), operazioni git (`git_ops`), scheduler DAG con semafori per
+  risorsa, retry, politiche, rollback e isolamento dei panic (`runner`). `Engine` è la
+  facciata: `plan`/`start`/`cancel`, log in diretta, report, errori aperti; i servizi li
+  risolve il `Workspace` (`ServiceResolver`), che a sua volta colora le bolle con
+  l'overlay delle operazioni (`set_operations`). Docker e AI (Fasi 4–5) si aggiungono come
+  nuove `Resource`/operazioni senza toccare lo scheduler.
+- `crates/archimede-app` — shell Tauri 2: comandi IPC in `src/commands.rs` (tra cui job,
+  log in streaming su `tauri::ipc::Channel` a lotti di ~50 ms, report), eventi verso la UI
+  in `src/events.rs` (`tree_changed`, `node_health_changed`, `job_updated`,
+  `job_finished`), stato e thread delle operazioni in `src/state.rs` (notifica di sistema a
+  fine job se la finestra non ha il focus), capability in
   `capabilities/`, configurazione in `tauri.conf.json`. `tauri.windows.conf.json` è un merge
   patch JSON: ripete **tutta** la finestra principale con `transparent: true` (serve a Mica,
   applicato da `src/window_effects.rs`); se cambi la finestra in `tauri.conf.json`, aggiornala
@@ -35,8 +50,13 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
   - `canvas/` — costellazione: `FrameLoop` (l'unico rAF, si ferma da solo), simulazione
     d3-force in un Web Worker (`sim.worker.ts`), scena e layout puri, `Constellation.svelte`.
   - `stores/` — stato con runes (`*.svelte.ts`): impostazioni, navigazione, workspace (IPC o
-    dati demo), strumenti, UI. `actions/` — catalogo del menu contestuale §6.2 e palette.
-  - `components/` — finestra (§6.1): barra, inspector, dock, palette, dialog, onboarding.
+    dati demo), strumenti, UI, job (`jobs.svelte.ts`, aggiornato dagli eventi, senza
+    polling). `actions/` — catalogo del menu contestuale §6.2 e palette.
+  - `jobs.ts` — logica pura dei job (ordinamento, progresso, stati) e `LogBuffer` del log
+    viewer (deduplica storico/diretta, capacità limitata, filtro).
+  - `components/` — finestra (§6.1): barra, inspector, dock delle operazioni con log
+    virtualizzato (`OperationsDock`, `LogViewer`), dialog (organizzazione, operazioni git
+    con anteprima del preflight, report degli errori), palette, onboarding.
   - `i18n/` — `it.ts` definisce le chiavi, `en.ts` è parziale (ricade sull'italiano).
   - `demo.ts` — dati di esempio per `npm run dev:ui` (senza IPC) e stress test a 300 bolle.
 - `package.json` sta alla radice (così la CLI di Tauri trova sia `ui/` sia il crate app).
@@ -76,6 +96,11 @@ npm run format           # Prettier + cargo fmt
   versione successiva in `store/migrations.rs`.
 - Dati in `ARCHIMEDE_HOME` se impostata (sviluppo/test), altrimenti cartelle standard
   dell'OS; livello di log con `ARCHIMEDE_LOG` (es. `debug`).
+- Engine: ogni transizione passa dal journal prima della memoria; all'avvio i job rimasti
+  `running` diventano `interrupted` (mai "in corso" dopo un riavvio). Nuovi errori: codice
+  stabile in `errors` (con fallback `*_UNKNOWN`), mai stringhe libere verso la UI. I processi
+  si avviano solo tramite `process` (programma + argomenti, `--` prima di nomi forniti
+  dall'utente); i test di scenario git usano repository temporanei (`tests/engine.rs`).
 - UI: stili solo da CSS o direttive `style:` (la CSP di produzione vieta stili inline
   generati e URL `blob:`; le texture sono `data:`). Servizi nella UI con chiave
   `serviceKey(id)` (`svc:` + id): un progetto `auto_single` ha lo stesso id del suo servizio;
