@@ -1,0 +1,8 @@
+# op: fetch
+# exit: 128
+# git: git version 2.51.2.windows.1
+fatal: '/tmp/fixture/non-esiste' does not appear to be a git repository
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.

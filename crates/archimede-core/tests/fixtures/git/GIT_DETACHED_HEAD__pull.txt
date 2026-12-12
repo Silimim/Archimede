@@ -1,0 +1,8 @@
+# op: pull
+# exit: 1
+# git: git version 2.51.2.windows.1
+You are not currently on a branch.
+Please specify which branch you want to merge with.
+See git-pull(1) for details.
+
+    git pull <remote> <branch>
