@@ -27,12 +27,14 @@ use super::grouping::{self, Orphans};
 use super::pathkey::{self, is_within, path_key};
 use super::scan::{self, ExcludeMatcher, RootScan};
 use super::watcher::{self, FsWatcher, WatchBatch, WatchTarget};
+use crate::engine::model::{OpsOverlay, ResolvedNode, ServiceRef, ServiceResolver};
 use crate::model::{
-    ExclusionView, GroupNode, HealthChange, MAX_SCAN_DEPTH, NodeHealthUpdate, OrphanReason,
-    OverrideAction, OverrideOutcome, OverrideSet, OverrideTarget, OverridesView, ProjectNode,
-    ProjectOverrideView, ScanOptions, ServiceHealthUpdate, ServiceOverrideView, TreeChange,
-    TreeChangeReason, WorkspaceEvent, WorkspaceRoot, WorkspaceTree, group_id, manual_project_id,
-    parse_group_id, parse_manual_project_id,
+    ExclusionView, GroupNode, Health, HealthChange, HealthCounts, HealthReason, HealthSummary,
+    MAX_SCAN_DEPTH, NodeHealthUpdate, OrphanReason, OverrideAction, OverrideOutcome, OverrideSet,
+    OverrideTarget, OverridesView, ProjectNode, ProjectOverrideView, ScanOptions,
+    ServiceHealthUpdate, ServiceOverrideView, TreeChange, TreeChangeReason, WorkspaceEvent,
+    WorkspaceRoot, WorkspaceTree, group_id, manual_project_id, parse_group_id,
+    parse_manual_project_id,
 };
 use crate::store::Database;
 use crate::{Error, Result};
@@ -61,6 +63,8 @@ struct State {
     orphans: Orphans,
     tree: WorkspaceTree,
     revision: u32,
+    /// Operazioni in corso ed errori aperti (dall'engine), sovrapposti alla salute.
+    ops: OpsOverlay,
 }
 
 impl State {
@@ -793,10 +797,184 @@ impl Workspace {
     }
 }
 
+impl ServiceResolver for Workspace {
+    fn resolve(&self, node_id: &str) -> Result<ResolvedNode> {
+        let state = lock(&self.inner.state);
+        let tree = &state.tree;
+        let refs = |project: &ProjectNode| -> Vec<ServiceRef> {
+            project
+                .services
+                .iter()
+                .map(|s| ServiceRef {
+                    id: s.id.clone(),
+                    name: s.name.clone(),
+                    path: s.path.clone(),
+                    project: project.name.clone(),
+                })
+                .collect()
+        };
+        if let Some(group) = tree.groups.iter().find(|g| g.id == node_id) {
+            return Ok(ResolvedNode {
+                label: group.name.clone(),
+                services: group
+                    .project_ids
+                    .iter()
+                    .filter_map(|id| tree.project(id))
+                    .flat_map(refs)
+                    .collect(),
+            });
+        }
+        if let Some(project) = tree.project(node_id) {
+            return Ok(ResolvedNode {
+                label: project.name.clone(),
+                services: refs(project),
+            });
+        }
+        let (project, service) = require_service(tree, node_id)?;
+        Ok(ResolvedNode {
+            label: service.name.clone(),
+            services: vec![ServiceRef {
+                id: service.id.clone(),
+                name: service.name.clone(),
+                path: service.path.clone(),
+                project: project.name.clone(),
+            }],
+        })
+    }
+}
+
+impl Workspace {
+    /// Sovrappone alla salute dei servizi le operazioni in corso e gli errori aperti
+    /// (dall'engine) ed emette le variazioni di salute.
+    pub fn set_operations(&self, ops: OpsOverlay) {
+        let event = {
+            let mut state = lock(&self.inner.state);
+            if state.ops == ops {
+                return;
+            }
+            state.ops = ops;
+            self.commit(&mut state, None)
+        };
+        self.emit(event);
+    }
+
+    /// Rilegge lo stato git dei repository indicati (dopo un'operazione: non si aspetta
+    /// il watcher, che potrebbe essere spento).
+    pub fn refresh_git(&self, paths: &[String]) {
+        let keys: BTreeSet<String> = paths.iter().map(|p| path_key(Path::new(p))).collect();
+        if keys.is_empty() {
+            return;
+        }
+        let _scan = lock(&self.inner.scan_lock);
+        let mut scans: BTreeMap<u32, RootScan> = {
+            let state = lock(&self.inner.state);
+            state
+                .scans
+                .iter()
+                .filter(|(_, s)| s.repos.iter().any(|r| keys.contains(&r.key)))
+                .map(|(id, s)| (*id, s.clone()))
+                .collect()
+        };
+        if scans.is_empty() {
+            return;
+        }
+        for scan in scans.values_mut() {
+            scan.repos
+                .par_iter_mut()
+                .filter(|r| keys.contains(&r.key))
+                .for_each(scan::refresh_git);
+        }
+        let (event, meta) = {
+            let mut state = lock(&self.inner.state);
+            for (id, scan) in &scans {
+                if state.scans.contains_key(id) {
+                    state.scans.insert(*id, scan.clone());
+                }
+            }
+            let event = self.commit(&mut state, None);
+            (
+                event,
+                (
+                    state.scanned_at_ms.unwrap_or_else(scan::now_ms),
+                    state.scan_duration_ms.unwrap_or(0.0),
+                ),
+            )
+        };
+        {
+            let db = lock(&self.inner.db);
+            for scan in scans.values() {
+                if let Err(err) = db.save_scan(scan, meta.0, meta.1) {
+                    tracing::warn!(%err, "cache della scansione non aggiornata");
+                }
+            }
+        }
+        drop(_scan);
+        self.emit(event);
+    }
+}
+
+/// Servizi in esecuzione → `running`, errori aperti → `error` con il motivo; progetti e
+/// gruppi vengono riaggregati.
+fn apply_operations(tree: &mut WorkspaceTree, ops: &OpsOverlay) {
+    if ops.running.is_empty() && ops.errors.is_empty() {
+        return;
+    }
+    for project in &mut tree.projects {
+        let mut touched = false;
+        for service in &mut project.services {
+            let running = ops.running.contains(&service.id);
+            let errors = ops.errors.get(&service.id).filter(|e| !e.is_empty());
+            if !running && errors.is_none() {
+                continue;
+            }
+            touched = true;
+            let health = &mut service.health;
+            if running {
+                health.state = health.state.worst(Health::Running);
+                health.reasons.push(HealthReason::OperationRunning);
+            }
+            if let Some(errors) = errors {
+                health.state = health.state.worst(Health::Error);
+                health.open_errors = u32::try_from(errors.len()).unwrap_or(u32::MAX);
+                health
+                    .reasons
+                    .extend(errors.iter().map(|e| HealthReason::OperationFailed {
+                        code: e.code.clone(),
+                        message: e.message.clone(),
+                        job_id: e.job_id.clone(),
+                        step_id: e.step_id.clone(),
+                    }));
+            }
+            health.counts = HealthCounts::of(health.state);
+        }
+        if touched {
+            project.health = HealthSummary::aggregate(
+                project.services.iter().map(|s| &s.health),
+                project.health.reasons.clone(),
+            );
+        }
+    }
+    let projects: HashMap<&str, &HealthSummary> = tree
+        .projects
+        .iter()
+        .map(|p| (p.id.as_str(), &p.health))
+        .collect();
+    for group in &mut tree.groups {
+        group.health = HealthSummary::aggregate(
+            group
+                .project_ids
+                .iter()
+                .filter_map(|id| projects.get(id.as_str()).copied()),
+            group.health.reasons.clone(),
+        );
+    }
+}
+
 fn rebuild(state: &mut State) {
     state.revision = state.revision.wrapping_add(1);
     let out = grouping::build_tree(&state.roots, &state.scans, &state.overrides, state.revision);
     let mut tree = out.tree;
+    apply_operations(&mut tree, &state.ops);
     tree.from_cache = state.from_cache;
     tree.scanned_at_ms = state.scanned_at_ms;
     tree.scan_duration_ms = state.scan_duration_ms;

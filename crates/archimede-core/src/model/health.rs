@@ -166,6 +166,19 @@ pub enum HealthReason {
         /// Dettaglio dell'errore.
         message: String,
     },
+    /// Un'operazione è in corso sul servizio.
+    OperationRunning,
+    /// Un'operazione è fallita e l'errore è ancora aperto (§8.7).
+    OperationFailed {
+        /// Codice stabile (§8.3).
+        code: String,
+        /// Messaggio.
+        message: String,
+        /// Job.
+        job_id: String,
+        /// Step.
+        step_id: String,
+    },
 }
 
 /// Stato di salute di un nodo con il dettaglio per l'aggregazione.
@@ -178,6 +191,9 @@ pub struct HealthSummary {
     pub counts: HealthCounts,
     /// Motivi propri del nodo (non quelli dei discendenti).
     pub reasons: Vec<HealthReason>,
+    /// Errori aperti nei servizi discendenti (per il badge, §8.7).
+    #[serde(default)]
+    pub open_errors: u32,
 }
 
 impl HealthSummary {
@@ -187,6 +203,7 @@ impl HealthSummary {
             state,
             counts: HealthCounts::of(state),
             reasons,
+            open_errors: 0,
         }
     }
 
@@ -202,9 +219,11 @@ impl HealthSummary {
     ) -> Self {
         let mut counts = HealthCounts::default();
         let mut state = Health::Idle;
+        let mut open_errors = 0u32;
         for child in children {
             counts.merge(&child.counts);
             state = state.worst(child.state);
+            open_errors = open_errors.saturating_add(child.open_errors);
         }
         if !own_reasons.is_empty() {
             state = state.worst(Health::Warning);
@@ -213,6 +232,7 @@ impl HealthSummary {
             state,
             counts,
             reasons: own_reasons,
+            open_errors,
         }
     }
 }

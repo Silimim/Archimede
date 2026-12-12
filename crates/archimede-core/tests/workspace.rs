@@ -523,3 +523,77 @@ fn node_paths_come_from_the_tree() {
         "NODE_NO_PATH"
     );
 }
+
+#[test]
+fn operations_overlay_and_node_resolution() {
+    use archimede_core::engine::model::{OpenError, OpsOverlay, ServiceResolver};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = layout(tmp.path());
+    let (workspace, rx) = open(&tmp.path().join("db.sqlite"));
+    workspace.add_root(ws.to_str().unwrap(), None).unwrap();
+    let shop = key(&ws.join("shop"));
+    let api = key(&ws.join("shop/api"));
+    let web = key(&ws.join("shop/web"));
+
+    // Risoluzione: progetto → i suoi servizi; servizio → sé stesso.
+    let node = workspace.resolve(&shop).unwrap();
+    assert_eq!(node.label, "shop");
+    assert_eq!(node.services.len(), 3);
+    assert!(node.services.iter().all(|s| s.project == "shop"));
+    assert_eq!(workspace.resolve(&api).unwrap().services[0].id, api);
+    assert_eq!(
+        workspace.resolve("inesistente").unwrap_err().code(),
+        "NODE_NOT_FOUND"
+    );
+    drain(&rx);
+
+    let mut ops = OpsOverlay::default();
+    ops.running.insert(web.clone());
+    ops.errors.insert(
+        api.clone(),
+        vec![OpenError {
+            service_id: api.clone(),
+            slot: "git_pull".into(),
+            job_id: "j1".into(),
+            step_id: "s1".into(),
+            code: "GIT_NOT_FAST_FORWARD".into(),
+            message: "divergenza".into(),
+            created_at: 1.0,
+        }],
+    );
+    workspace.set_operations(ops.clone());
+    let tree = workspace.tree();
+    let project = tree.project(&shop).unwrap();
+    assert_eq!(project.health.state, Health::Error);
+    assert_eq!(project.health.open_errors, 1);
+    assert_eq!(project.health.counts.running, 1);
+    let (_, api_node) = tree.service(&api).unwrap();
+    assert!(matches!(
+        api_node.health.reasons.last(),
+        Some(HealthReason::OperationFailed { code, .. }) if code == "GIT_NOT_FAST_FORWARD"
+    ));
+    assert_eq!(tree.service(&web).unwrap().1.health.state, Health::Running);
+    // Solo un aggiornamento di salute, nessun cambio di struttura.
+    let event = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(matches!(event, WorkspaceEvent::NodeHealthChanged(_)));
+
+    // Stesso overlay: nessun evento.
+    workspace.set_operations(ops);
+    assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+
+    // Errori chiusi: si torna allo stato git.
+    workspace.set_operations(OpsOverlay::default());
+    let tree = workspace.tree();
+    assert_eq!(tree.project(&shop).unwrap().health.open_errors, 0);
+    assert_ne!(tree.project(&shop).unwrap().health.state, Health::Error);
+
+    // Rilettura dello stato git di un solo repository.
+    commit_file(&ws.join("shop/api"), "x.txt", "x\n", "nuovo");
+    drain(&rx);
+    workspace.refresh_git(&[ws.join("shop/api").display().to_string()]);
+    let head = common::git(&ws.join("shop/api"), &["rev-parse", "HEAD"]);
+    let tree = workspace.tree();
+    let git = tree.service(&api).unwrap().1.git.clone().unwrap();
+    assert_eq!(git.head.as_deref().map(|h| head.starts_with(h)), Some(true));
+}
