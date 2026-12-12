@@ -180,7 +180,11 @@ proporzione (anello segmentato: 2 rossi su 7 = 2/7 dell'anello rosso).
 4. Si rilevano i DockerTarget: `Dockerfile`, `*.Dockerfile`, `Dockerfile.*`, file referenziati
    da `docker-compose*.yml` / `compose*.yaml` con `build:`.
 5. La scansione è incrementale: un watcher (`notify`) aggiorna solo i nodi toccati; una
-   riscansione completa è sempre disponibile a mano.
+   riscansione completa è sempre disponibile a mano. Il watcher non tiene cache degli ID
+   dei file (avvio immediato anche su radici enormi), scarta gli eventi delle cartelle
+   pesanti (`node_modules`, `target`, `.git/objects`, …), ignora fuori dai repository ciò
+   che sta oltre la profondità di scansione o in cartelle escluse (es. i dati di un volume
+   Docker) e, se il sistema operativo perde eventi, riscansiona tutto.
 
 ### 5.2 Regole di raggruppamento automatico
 
