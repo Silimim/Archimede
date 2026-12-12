@@ -10,6 +10,7 @@ import type {
   ServiceNode_Serialize,
   WorkspaceTree_Serialize,
 } from './bindings';
+import { t, type MessageKey } from './i18n';
 
 /** Albero del workspace come arriva da Rust. */
 export type Tree = WorkspaceTree_Serialize;
@@ -108,45 +109,45 @@ export function sections(tree: Tree): Section[] {
   return out;
 }
 
-const HEALTH_LABELS: Readonly<Record<Health, string>> = {
-  unknown: 'Non verificato',
-  idle: 'Tutto ok',
-  running: 'In corso',
-  warning: 'Attenzione',
-  error: 'Errore',
-  analyzing: 'Analisi AI',
+const HEALTH_LABELS: Readonly<Record<Health, MessageKey>> = {
+  unknown: 'health.unknown',
+  idle: 'health.idle',
+  running: 'health.running',
+  warning: 'health.warning',
+  error: 'health.error',
+  analyzing: 'health.analyzing',
 };
 
 /** Etichetta leggibile di uno stato di salute (il colore non è mai l'unico segnale). */
 export function healthLabel(health: Health): string {
-  return HEALTH_LABELS[health];
+  return t(HEALTH_LABELS[health]);
 }
 
-const ORIGIN_LABELS: Readonly<Record<ProjectOrigin, string>> = {
-  auto_folder: 'cartella con più repo',
-  auto_single: 'repo singolo',
-  auto_compose: 'da docker compose',
-  manual: 'manuale',
+const ORIGIN_LABELS: Readonly<Record<ProjectOrigin, MessageKey>> = {
+  auto_folder: 'origin.autoFolder',
+  auto_single: 'origin.autoSingle',
+  auto_compose: 'origin.autoCompose',
+  manual: 'origin.manual',
 };
 
 /** Etichetta dell'origine di un progetto. */
 export function originLabel(origin: ProjectOrigin): string {
-  return ORIGIN_LABELS[origin];
+  return t(ORIGIN_LABELS[origin]);
 }
 
 /** Descrizione di un motivo di stato. */
 export function reasonLabel(reason: HealthReason): string {
   switch (reason.kind) {
     case 'dirty':
-      return 'modifiche non committate';
+      return t('healthReason.dirty');
     case 'behind':
-      return `indietro di ${reason.commits} commit rispetto all'upstream`;
+      return t('healthReason.behind', { commits: reason.commits });
     case 'gitUnreadable':
-      return `stato git non leggibile: ${reason.message}`;
+      return t('healthReason.gitUnreadable', { message: reason.message });
     case 'branchMismatch':
-      return `branch diversi: ${reason.branches.join(', ')}`;
+      return t('healthReason.branchMismatch', { branches: reason.branches.join(', ') });
     case 'configInvalid':
-      return `archimede.toml non valido: ${reason.message}`;
+      return t('healthReason.configInvalid', { message: reason.message });
   }
 }
 
@@ -154,26 +155,26 @@ export function reasonLabel(reason: HealthReason): string {
 export function gitSummary(service: Service): string {
   const git = service.git;
   if (!git) {
-    return service.gitError ? 'git non leggibile' : 'stato git non letto';
+    return service.gitError ? t('git.unreadable') : t('git.notRead');
   }
   const parts: string[] = [];
   if (git.branch) {
     parts.push(git.branch);
   } else if (git.detached) {
-    parts.push(`HEAD staccato${git.head ? ` (${git.head.slice(0, 7)})` : ''}`);
+    parts.push(git.head ? t('git.detachedAt', { head: git.head.slice(0, 7) }) : t('git.detached'));
   }
   if (git.unborn) {
-    parts.push('nessun commit');
+    parts.push(t('git.unborn'));
   }
   if (git.upstream) {
     const ahead = git.ahead ?? 0;
     const behind = git.behind ?? 0;
-    parts.push(ahead === 0 && behind === 0 ? 'allineato' : `↑${ahead} ↓${behind}`);
+    parts.push(ahead === 0 && behind === 0 ? t('git.inSync') : `↑${ahead} ↓${behind}`);
   } else if (git.branch) {
-    parts.push('senza upstream');
+    parts.push(t('git.noUpstream'));
   }
   if (git.dirty) {
-    parts.push('modifiche');
+    parts.push(t('git.dirty'));
   }
   return parts.join(' · ');
 }

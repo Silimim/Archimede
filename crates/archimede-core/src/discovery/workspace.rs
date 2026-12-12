@@ -766,6 +766,31 @@ impl Workspace {
             github.url.clone()
         })
     }
+
+    /// Cartella di un nodo sul disco: il repository di un servizio o la cartella da cui
+    /// nasce un progetto automatico. Il percorso viene dall'albero, mai dalla UI.
+    ///
+    /// # Errors
+    ///
+    /// `NODE_NOT_FOUND` se il nodo non esiste, `NODE_NO_PATH` per un progetto manuale (non
+    /// ha una cartella propria).
+    pub fn node_path(&self, id: &str) -> Result<PathBuf> {
+        let state = lock(&self.inner.state);
+        if let Some((_, service)) = state.tree.service(id) {
+            return Ok(PathBuf::from(&service.path));
+        }
+        let project = require_project(&state.tree, id)?;
+        project
+            .anchor_path
+            .as_ref()
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                Error::not_found(
+                    "NODE_NO_PATH",
+                    format!("{} è un progetto manuale senza cartella", project.name),
+                )
+            })
+    }
 }
 
 fn rebuild(state: &mut State) {
