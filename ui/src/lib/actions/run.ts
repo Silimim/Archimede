@@ -1,19 +1,33 @@
 /** Esecuzione delle azioni del menu contestuale e della palette. */
 import { coreId, findNode } from '../canvas/scene';
 import { t } from '../i18n';
+import { jobs } from '../stores/jobs.svelte';
 import { tools } from '../stores/tools.svelte';
 import { ui } from '../stores/ui.svelte';
 import { workspace } from '../stores/workspace.svelte';
-import { actionsFor, IMMEDIATE, type ActionId, type MenuEntry } from './catalog';
+import {
+  actionsFor,
+  descendantServices,
+  IMMEDIATE,
+  type ActionId,
+  type MenuEntry,
+} from './catalog';
 
-/** Voci del menu per un nodo, con lo stato attuale degli strumenti. */
+/** Voci del menu per un nodo, con lo stato attuale degli strumenti e dei job. */
 export function entriesFor(nodeId: string): MenuEntry[] {
   const tree = workspace.tree;
   const ref = tree ? findNode(tree, nodeId) : null;
   if (!tree || !ref) {
     return [];
   }
-  return actionsFor(ref, { tree, tool: (id) => tools.health(id) });
+  return actionsFor(ref, {
+    tree,
+    tool: (id) => tools.health(id),
+    jobs: {
+      retryable: (ids) => jobs.retryableFor(ids) !== null,
+      any: (ids) => jobs.latestFor(ids) !== null,
+    },
+  });
 }
 
 export async function runAction(
@@ -34,7 +48,18 @@ export async function runAction(
     return;
   }
   const ref = workspace.tree ? findNode(workspace.tree, nodeId) : null;
-  if (!ref) {
+  if (!ref || !workspace.tree) {
+    return;
+  }
+  const ids = new Set(descendantServices(ref, workspace.tree).map((s) => s.id));
+  if (action === 'showLog') {
+    const job = jobs.latestFor(ids);
+    if (job) jobs.showLog(job.id);
+    return;
+  }
+  if (action === 'retryFailed') {
+    const job = jobs.retryableFor(ids);
+    if (job) await jobs.followup({ kind: 'retryFailed', jobId: job.id });
     return;
   }
   // I comandi IPC vogliono l'id del core, non la chiave UI.

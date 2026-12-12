@@ -16,6 +16,7 @@ const idle: HealthSummary = {
   state: 'idle',
   counts: { unknown: 0, idle: 1, running: 0, warning: 0, error: 0, analyzing: 0 },
   reasons: [],
+  openErrors: 0,
 };
 
 function service(id: string, name: string): Service {
@@ -100,6 +101,7 @@ const warning: HealthSummary = {
   state: 'warning',
   counts: { unknown: 0, idle: 0, running: 0, warning: 1, error: 0, analyzing: 0 },
   reasons: [{ kind: 'dirty' }],
+  openErrors: 0,
 };
 
 describe('applyHealthChange', () => {

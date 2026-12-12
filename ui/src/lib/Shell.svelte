@@ -11,6 +11,7 @@
   import ContextMenuHost from './components/ContextMenuHost.svelte';
   import EmptyState from './components/EmptyState.svelte';
   import FpsOverlay from './components/FpsOverlay.svelte';
+  import GitOperationDialog from './components/GitOperationDialog.svelte';
   import Inspector, { INSPECTOR_WIDTH } from './components/Inspector.svelte';
   import Onboarding from './components/Onboarding.svelte';
   import OperationsDock from './components/OperationsDock.svelte';
@@ -22,6 +23,7 @@
   import { glass } from './glass/runtime.svelte';
   import { TIERS, type Quality } from './glass/tier';
   import { t, type MessageKey } from './i18n';
+  import { jobs } from './stores/jobs.svelte';
   import { nav } from './stores/navigation.svelte';
   import { settings } from './stores/settings.svelte';
   import { tools } from './stores/tools.svelte';
@@ -123,6 +125,16 @@
         run: () => (ui.dockExpanded = !ui.dockExpanded),
       },
       {
+        id: 'app:cancelJob',
+        title: t('palette.cancelJob'),
+        section,
+        icon: 'close',
+        shortcut: 'Ctrl+.',
+        enabled: jobs.active.length > 0,
+        ...(jobs.active.length > 0 ? {} : { reason: t('toast.noActiveJob') }),
+        run: () => jobs.cancelActive(),
+      },
+      {
         id: 'app:theme',
         title:
           settings.effectiveTheme === 'dark' ? t('palette.lightTheme') : t('palette.darkTheme'),
@@ -213,7 +225,7 @@
     } else if (ctrl && key === 'i') {
       ui.inspectorOpen = !ui.inspectorOpen;
     } else if (ctrl && key === '.') {
-      ui.notify(t('toast.noActiveJob'));
+      if (!jobs.cancelActive()) ui.notify(t('toast.noActiveJob'));
     } else if (ctrl && key === ',') {
       ui.settingsOpen = true;
     } else if (event.key === 'Escape' && !ui.overlayOpen && !toolsOpen && !event.defaultPrevented) {
@@ -230,6 +242,7 @@
       setTimeout(() => void glass.probe(), 250);
     });
     void tools.refresh();
+    void jobs.init();
 
     // Inattività: dopo 15 s senza input, o con la finestra non attiva, il galleggiamento
     // delle bolle si ferma (CPU ~0% a riposo, §12.2).
@@ -261,6 +274,7 @@
       window.removeEventListener('focus', active);
       window.removeEventListener('blur', idle);
       workspace.dispose();
+      jobs.dispose();
     };
   });
 </script>
@@ -297,6 +311,7 @@
 
 <ContextMenuHost />
 <ActionDialog />
+<GitOperationDialog />
 <CommandPalette {general} />
 <SettingsDialog />
 <Onboarding />

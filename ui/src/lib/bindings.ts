@@ -490,7 +490,7 @@ export type GroupNode_Deserialize = {
 	/**  Progetti del gruppo, in ordine di nome. */
 	projectIds: string[],
 	/**  Stato aggregato dei progetti. */
-	health: HealthSummary_Deserialize,
+	health: HealthSummary,
 };
 
 /**  Gruppo creato dall'utente. */
@@ -506,7 +506,7 @@ export type GroupNode_Serialize = {
 	/**  Progetti del gruppo, in ordine di nome. */
 	projectIds: string[],
 	/**  Stato aggregato dei progetti. */
-	health: HealthSummary_Serialize,
+	health: HealthSummary,
 };
 
 /**  Stato di salute di un nodo. */
@@ -534,9 +534,9 @@ export type HealthChange_Deserialize = {
 	/**  Servizi aggiornati. */
 	services: ServiceHealthUpdate_Deserialize[],
 	/**  Progetti aggiornati. */
-	projects: NodeHealthUpdate_Deserialize[],
+	projects: NodeHealthUpdate[],
 	/**  Gruppi aggiornati. */
-	groups: NodeHealthUpdate_Deserialize[],
+	groups: NodeHealthUpdate[],
 };
 
 /**  Solo lo stato di alcuni nodi è cambiato (la struttura è invariata). */
@@ -546,9 +546,9 @@ export type HealthChange_Serialize = {
 	/**  Servizi aggiornati. */
 	services: ServiceHealthUpdate_Serialize[],
 	/**  Progetti aggiornati. */
-	projects: NodeHealthUpdate_Serialize[],
+	projects: NodeHealthUpdate[],
 	/**  Gruppi aggiornati. */
-	groups: NodeHealthUpdate_Serialize[],
+	groups: NodeHealthUpdate[],
 };
 
 /**  Numero di servizi per ciascuno stato (per l'anello segmentato di progetti e gruppi). */
@@ -598,27 +598,12 @@ code: string;
 /**  Messaggio. */
 message: string; 
 /**  Job. */
-job_id: string; 
+jobId: string; 
 /**  Step. */
-step_id: string };
+stepId: string };
 
 /**  Stato di salute di un nodo con il dettaglio per l'aggregazione. */
-export type HealthSummary = HealthSummary_Serialize | HealthSummary_Deserialize;
-
-/**  Stato di salute di un nodo con il dettaglio per l'aggregazione. */
-export type HealthSummary_Deserialize = {
-	/**  Stato complessivo (il peggiore tra i discendenti e i motivi propri del nodo). */
-	state: Health,
-	/**  Servizi discendenti per stato (per un servizio: sé stesso). */
-	counts: HealthCounts,
-	/**  Motivi propri del nodo (non quelli dei discendenti). */
-	reasons: HealthReason[],
-	/**  Errori aperti nei servizi discendenti (per il badge, §8.7). */
-	openErrors?: number,
-};
-
-/**  Stato di salute di un nodo con il dettaglio per l'aggregazione. */
-export type HealthSummary_Serialize = {
+export type HealthSummary = {
 	/**  Stato complessivo (il peggiore tra i discendenti e i motivi propri del nodo). */
 	state: Health,
 	/**  Servizi discendenti per stato (per un servizio: sé stesso). */
@@ -948,22 +933,11 @@ export type NodeHealthChanged_Deserialize = HealthChange_Deserialize;
 export type NodeHealthChanged_Serialize = HealthChange_Serialize;
 
 /**  Nuovo stato di un progetto o gruppo. */
-export type NodeHealthUpdate = NodeHealthUpdate_Serialize | NodeHealthUpdate_Deserialize;
-
-/**  Nuovo stato di un progetto o gruppo. */
-export type NodeHealthUpdate_Deserialize = {
+export type NodeHealthUpdate = {
 	/**  Nodo. */
 	id: string,
 	/**  Stato di salute aggregato. */
-	health: HealthSummary_Deserialize,
-};
-
-/**  Nuovo stato di un progetto o gruppo. */
-export type NodeHealthUpdate_Serialize = {
-	/**  Nodo. */
-	id: string,
-	/**  Stato di salute aggregato. */
-	health: HealthSummary_Serialize,
+	health: HealthSummary,
 };
 
 /**  Errore di un'operazione su un progetto, con il contesto per la diagnosi. */
@@ -1350,7 +1324,7 @@ export type ProjectNode_Deserialize = {
 	/**  Servizi, in ordine di nome. */
 	services: ServiceNode_Deserialize[],
 	/**  Stato aggregato. */
-	health: HealthSummary_Deserialize,
+	health: HealthSummary,
 };
 
 /**  Un progetto: un insieme di servizi trattati come un sistema. */
@@ -1379,7 +1353,7 @@ export type ProjectNode_Serialize = {
 	/**  Servizi, in ordine di nome. */
 	services: ServiceNode_Serialize[],
 	/**  Stato aggregato. */
-	health: HealthSummary_Serialize,
+	health: HealthSummary,
 };
 
 /**  Come è nato un progetto. */
@@ -1505,7 +1479,7 @@ export type ServiceHealthUpdate_Deserialize = {
 	/**  Errore di lettura git. */
 	gitError?: string | null,
 	/**  Stato di salute. */
-	health: HealthSummary_Deserialize,
+	health: HealthSummary,
 };
 
 /**  Nuovo stato di un servizio. */
@@ -1517,7 +1491,7 @@ export type ServiceHealthUpdate_Serialize = {
 	/**  Errore di lettura git. */
 	gitError: string | null,
 	/**  Stato di salute. */
-	health: HealthSummary_Serialize,
+	health: HealthSummary,
 };
 
 /**  Un servizio: un repository git. */
@@ -1546,7 +1520,7 @@ export type ServiceNode_Deserialize = {
 	/**  Immagini costruibili. */
 	dockerTargets: DockerTarget_Deserialize[],
 	/**  Stato di salute. */
-	health: HealthSummary_Deserialize,
+	health: HealthSummary,
 };
 
 /**  Un servizio: un repository git. */
@@ -1572,7 +1546,7 @@ export type ServiceNode_Serialize = {
 	/**  Immagini costruibili. */
 	dockerTargets: DockerTarget_Serialize[],
 	/**  Stato di salute. */
-	health: HealthSummary_Serialize,
+	health: HealthSummary,
 };
 
 /**  Override di un servizio, come mostrato in Impostazioni. */

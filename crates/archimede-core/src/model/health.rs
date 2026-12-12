@@ -175,8 +175,10 @@ pub enum HealthReason {
         /// Messaggio.
         message: String,
         /// Job.
+        #[serde(rename = "jobId")]
         job_id: String,
         /// Step.
+        #[serde(rename = "stepId")]
         step_id: String,
     },
 }
@@ -192,7 +194,6 @@ pub struct HealthSummary {
     /// Motivi propri del nodo (non quelli dei discendenti).
     pub reasons: Vec<HealthReason>,
     /// Errori aperti nei servizi discendenti (per il badge, §8.7).
-    #[serde(default)]
     pub open_errors: u32,
 }
 

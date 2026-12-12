@@ -16,7 +16,8 @@ export function summary(
 ): HealthSummary {
   const full = { ...EMPTY, ...counts };
   const state = ORDER.find((s) => full[s] > 0) ?? 'unknown';
-  return { state, counts: full, reasons };
+  // In demo ogni servizio in errore ha un errore aperto.
+  return { state, counts: full, reasons, openErrors: full.error };
 }
 
 function service(

@@ -148,6 +148,10 @@ export function reasonLabel(reason: HealthReason): string {
       return t('healthReason.branchMismatch', { branches: reason.branches.join(', ') });
     case 'configInvalid':
       return t('healthReason.configInvalid', { message: reason.message });
+    case 'operationRunning':
+      return t('healthReason.operationRunning');
+    case 'operationFailed':
+      return t('healthReason.operationFailed', { code: reason.code, message: reason.message });
   }
 }
 

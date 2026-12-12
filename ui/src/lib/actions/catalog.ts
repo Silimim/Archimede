@@ -2,8 +2,8 @@
  * Azioni del menu contestuale per livello (§6.2) e loro disponibilità.
  *
  * Ogni azione si applica a tutti i servizi discendenti del nodo. Quelle delle fasi
- * successive (git, Docker, AI, log) sono presenti ma disabilitate, sempre con il motivo;
- * quelle già possibili con la Fase 1 (organizzazione, apertura) sono attive.
+ * successive (Docker, AI, editor/terminale) sono presenti ma disabilitate, sempre con il
+ * motivo; organizzazione, apertura, operazioni git e log dei job sono attive.
  */
 import type { ToolId } from '../bindings';
 import type { NodeRef } from '../canvas/scene';
@@ -49,6 +49,13 @@ export interface MenuEntry {
 export interface ActionContext {
   tree: Tree;
   tool: (id: ToolId) => ToolHealth;
+  /** Job noti per i servizi indicati (assente: nessun job). */
+  jobs?: {
+    /** C'è un job concluso con step falliti da riprovare. */
+    retryable: (serviceIds: ReadonlySet<string>) => boolean;
+    /** C'è almeno un job. */
+    any: (serviceIds: ReadonlySet<string>) => boolean;
+  };
 }
 
 type Kind = NodeRef['kind'];
@@ -81,8 +88,12 @@ export function descendantServices(ref: NodeRef, tree: Tree): Service[] {
   }
 }
 
-function gitReason(ctx: ActionContext): string {
-  return ctx.tool('git') === 'missing' ? t('reason.gitMissing') : t('reason.gitSoon');
+function gitReason(ctx: ActionContext): string | null {
+  return ctx.tool('git') === 'missing' ? t('reason.gitMissing') : null;
+}
+
+function serviceIds(ref: NodeRef, ctx: ActionContext): Set<string> {
+  return new Set(descendantServices(ref, ctx.tree).map((s) => s.id));
 }
 
 function dockerReason(ref: NodeRef, ctx: ActionContext): string {
@@ -150,7 +161,8 @@ const DEFINITIONS: readonly Definition[] = [
     icon: 'retry',
     levels: ['group', 'project'],
     label: () => 'action.retryFailed',
-    check: () => t('reason.noFailedJobs'),
+    check: (ref, ctx) =>
+      ctx.jobs?.retryable(serviceIds(ref, ctx)) ? null : t('reason.noFailedJobs'),
   },
   {
     id: 'analyze',
@@ -207,7 +219,7 @@ const DEFINITIONS: readonly Definition[] = [
     levels: ALL,
     label: () => 'action.showLog',
     shortcut: 'Ctrl+L',
-    check: () => t('reason.noJobs'),
+    check: (ref, ctx) => (ctx.jobs?.any(serviceIds(ref, ctx)) ? null : t('reason.noJobs')),
   },
   {
     id: 'rename',
@@ -324,4 +336,12 @@ export function actionsFor(ref: NodeRef, ctx: ActionContext): MenuEntry[] {
 }
 
 /** Azioni che si eseguono subito, senza dialog. */
-export const IMMEDIATE: ReadonlySet<ActionId> = new Set(['openFileManager', 'openGithub']);
+export const IMMEDIATE: ReadonlySet<ActionId> = new Set([
+  'openFileManager',
+  'openGithub',
+  'retryFailed',
+  'showLog',
+]);
+
+/** Azioni con il dialog delle operazioni git (anteprima e conferma). */
+export const GIT_DIALOG: ReadonlySet<ActionId> = new Set(['switchBranch', 'pull']);
