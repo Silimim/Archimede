@@ -26,7 +26,7 @@ use super::docker;
 use super::grouping::{self, Orphans};
 use super::pathkey::{self, is_within, path_key};
 use super::scan::{self, ExcludeMatcher, RootScan};
-use super::watcher::{FsWatcher, WatchTarget};
+use super::watcher::{self, FsWatcher, WatchBatch, WatchTarget};
 use crate::model::{
     ExclusionView, GroupNode, HealthChange, MAX_SCAN_DEPTH, NodeHealthUpdate, OrphanReason,
     OverrideAction, OverrideOutcome, OverrideSet, OverrideTarget, OverridesView, ProjectNode,
@@ -346,9 +346,15 @@ impl Workspace {
     pub fn start_watching(&self) -> Result<()> {
         let targets = watch_targets(&lock(&self.inner.state));
         let weak: Weak<Inner> = Arc::downgrade(&self.inner);
-        let watcher = FsWatcher::start(&targets, move |paths| {
+        let watcher = FsWatcher::start(&targets, move |batch: WatchBatch| {
             if let Some(inner) = weak.upgrade() {
-                Workspace { inner }.handle_changes(&paths);
+                let workspace = Workspace { inner };
+                if batch.rescan {
+                    // Eventi persi: i percorsi ricevuti non bastano, si rilegge tutto.
+                    workspace.scan_roots(None, TreeChangeReason::Watcher);
+                } else {
+                    workspace.handle_changes(&batch.paths);
+                }
             }
         })?;
         let previous = lock(&self.inner.watcher).replace(watcher);
@@ -381,7 +387,7 @@ impl Workspace {
         let _scan = lock(&self.inner.scan_lock);
         let (plan, roots, excluded, mut scans) = {
             let state = lock(&self.inner.state);
-            let plan = plan_changes(&state.roots, &state.scans, paths);
+            let plan = plan_changes(&state.roots, &state.scans, &state.excluded_keys(), paths);
             if plan.is_empty() {
                 return;
             }
@@ -985,12 +991,9 @@ impl ChangePlan {
     }
 }
 
-/// Sottocartelle di `.git` che cambiano senza effetti sullo stato mostrato.
-const GIT_NOISE_DIRS: &[&str] = &["objects", "logs", "hooks", "info", "lfs", "modules"];
-
 fn is_git_noise(rel: &str) -> bool {
     let first = rel.split('/').next().unwrap_or("");
-    GIT_NOISE_DIRS.contains(&first) || rel.ends_with(".lock") || rel.is_empty()
+    watcher::GIT_NOISE_DIRS.contains(&first) || rel.ends_with(".lock") || rel.is_empty()
 }
 
 fn components(rel: &str) -> impl Iterator<Item = &str> {
@@ -1002,6 +1005,7 @@ fn components(rel: &str) -> impl Iterator<Item = &str> {
 pub fn plan_changes(
     roots: &[WorkspaceRoot],
     scans: &BTreeMap<u32, RootScan>,
+    excluded: &[String],
     paths: &BTreeSet<PathBuf>,
 ) -> ChangePlan {
     struct RepoRef<'a> {
@@ -1023,9 +1027,21 @@ pub fn plan_changes(
             })
         })
         .collect();
-    let root_keys: Vec<(u32, String)> = roots
+    struct RootRef<'a> {
+        id: u32,
+        key: String,
+        options: &'a ScanOptions,
+        matcher: ExcludeMatcher,
+    }
+    let root_refs: Vec<RootRef<'_>> = roots
         .iter()
-        .map(|r| (r.id, path_key(Path::new(&r.path))))
+        .map(|r| RootRef {
+            id: r.id,
+            key: path_key(Path::new(&r.path)),
+            options: &r.options,
+            matcher: ExcludeMatcher::new(&r.options.exclude_patterns, excluded)
+                .unwrap_or_else(|_| ExcludeMatcher::defaults_only()),
+        })
         .collect();
 
     let mut plan = ChangePlan::default();
@@ -1076,27 +1092,56 @@ pub fn plan_changes(
         }
 
         // 3. Nella struttura di una radice (fuori dai repository).
-        if let Some((root_id, root_key)) = root_keys.iter().find(|(_, rk)| is_within(&key, rk)) {
-            let rel = &key[root_key.len()..];
+        if let Some(root) = root_refs.iter().find(|r| is_within(&key, &r.key)) {
+            let rel: Vec<&str> = components(&key[root.key.len()..]).collect();
             let name = pathkey::file_name(path);
-            let is_git_marker = pathkey::names_equal(&name, ".git");
-            let noisy = components(rel)
-                .any(|c| scan::is_default_excluded(c) && !pathkey::names_equal(c, ".git"));
-            if noisy {
+            let is_marker = pathkey::names_equal(&name, ".git")
+                || docker::is_compose_name(&name)
+                || pathkey::names_equal(&name, CONFIG_FILE_NAME);
+            // La scansione legge le cartelle fino a `max_depth`: più in profondità (es.
+            // i dati di un volume Docker) nulla cambia la struttura.
+            let limit = root.options.max_depth as usize + usize::from(is_marker);
+            if rel.len() > limit || is_structure_excluded(&root.key, &rel, is_marker, &root.matcher)
+            {
                 continue;
             }
-            if is_git_marker
-                || docker::is_compose_name(&name)
-                || pathkey::names_equal(&name, CONFIG_FILE_NAME)
-                || path.is_dir()
-                || !path.exists()
-            {
-                plan.structure.insert(*root_id);
+            if is_marker || path.is_dir() || !path.exists() {
+                plan.structure.insert(root.id);
             }
         }
     }
     // Una radice da rivisitare rilegge comunque i repository indicati.
     plan
+}
+
+/// Il percorso (componenti `rel` relativi alla radice `root_key`) è dentro una cartella
+/// che la scansione salta: esclusioni predefinite e pattern/percorsi esclusi dall'utente.
+/// Per un file marcatore (`.git`, compose, `archimede.toml`) conta solo la cartella che
+/// lo contiene.
+fn is_structure_excluded(
+    root_key: &str,
+    rel: &[&str],
+    is_marker: bool,
+    matcher: &ExcludeMatcher,
+) -> bool {
+    let dirs = if is_marker {
+        &rel[..rel.len().saturating_sub(1)]
+    } else {
+        rel
+    };
+    let mut prefix = String::new();
+    dirs.iter().any(|name| {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(name);
+        let key = if root_key.ends_with('/') {
+            format!("{root_key}{prefix}")
+        } else {
+            format!("{root_key}/{prefix}")
+        };
+        matcher.is_excluded(name, &prefix, &key)
+    })
 }
 
 /// Cartelle da osservare: le radici (ricorsive) e le cartelle git fuori dalle radici.
@@ -1189,7 +1234,7 @@ mod tests {
     fn plan(roots: &[WorkspaceRoot], scans: &BTreeMap<u32, RootScan>, rels: &[&str]) -> ChangePlan {
         let base = PathBuf::from(&roots[0].path);
         let paths = rels.iter().map(|r| base.join(r)).collect();
-        plan_changes(roots, scans, &paths)
+        plan_changes(roots, scans, &[], &paths)
     }
 
     #[test]
@@ -1241,12 +1286,50 @@ mod tests {
         let p = plan(&roots, &scans, &["shop/web/.git"]);
         assert_eq!(p.structure, BTreeSet::from([1]));
 
+        // Oltre la profondità della scansione (es. i dati di un volume Docker) nulla
+        // cambia la struttura; un marcatore conta fino a un livello più in basso.
+        let p = plan(
+            &roots,
+            &scans,
+            &["kiwi/temporal/postgresql/18/docker/base/1"],
+        );
+        assert!(p.is_empty(), "troppo in profondità: {p:?}");
+        let p = plan(&roots, &scans, &["a/b/c/d/docker-compose.yml"]);
+        assert_eq!(p.structure, BTreeSet::from([1]));
+        let p = plan(&roots, &scans, &["a/b/c/d/e/docker-compose.yml"]);
+        assert!(p.is_empty(), "compose oltre la profondità: {p:?}");
+        let p = plan(
+            &roots,
+            &scans,
+            &["shop/node_modules/x", "shop/web/.git/HEAD"],
+        );
+        assert!(p.is_empty(), "cartelle escluse ignorate: {p:?}");
+
         // File qualsiasi fuori dai repository: niente da fare.
         std::fs::write(PathBuf::from(&roots[0].path).join("notes.txt"), "x").unwrap();
         assert!(plan(&roots, &scans, &["notes.txt"]).is_empty());
         // Fuori dalle radici: ignorato.
         let outside: BTreeSet<PathBuf> = [std::env::temp_dir().join("elsewhere.txt")].into();
-        assert!(plan_changes(&roots, &scans, &outside).is_empty());
+        assert!(plan_changes(&roots, &scans, &[], &outside).is_empty());
+    }
+
+    #[test]
+    fn user_exclusions_hide_structure_changes() {
+        let (_tmp, mut roots, scans) = setup();
+        roots[0].options.exclude_patterns = vec!["volumi".into(), "archivio/*".into()];
+        let base = PathBuf::from(&roots[0].path);
+        let excluded = [path_key(&base.join("vecchi"))];
+        let plan = |rels: &[&str]| {
+            let paths = rels.iter().map(|r| base.join(r)).collect();
+            plan_changes(&roots, &scans, &excluded, &paths)
+        };
+        assert!(plan(&["volumi/pg", "volumi/pg/docker-compose.yml"]).is_empty());
+        assert!(plan(&["archivio/x/nuovo", "vecchi/nuovo"]).is_empty());
+        // Il compose direttamente in `archivio` resta visibile (come nella scansione).
+        assert_eq!(
+            plan(&["archivio/docker-compose.yml"]).structure,
+            BTreeSet::from([1])
+        );
     }
 
     #[test]

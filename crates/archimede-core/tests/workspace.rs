@@ -425,3 +425,71 @@ fn watcher_reports_changes() {
     workspace.stop_watching();
     assert!(!workspace.is_watching());
 }
+
+/// Cartelle pesanti (dipendenze, build, dati di un volume Docker) non rallentano l'avvio
+/// del watcher e non generano lavoro: i loro eventi vengono scartati, mentre le
+/// modifiche ai repository continuano ad arrivare.
+#[test]
+fn watcher_ignores_heavy_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = layout(tmp.path());
+    let api = ws.join("shop/api");
+    let heavy = [
+        api.join("node_modules"),
+        api.join("target/debug/deps"),
+        ws.join("infra/temporal/postgresql/18/docker/base"),
+    ];
+    for dir in &heavy {
+        for i in 0..40 {
+            let sub = dir.join(format!("pkg{i}"));
+            std::fs::create_dir_all(&sub).unwrap();
+            for j in 0..25 {
+                std::fs::write(sub.join(format!("f{j}.js")), "x").unwrap();
+            }
+        }
+    }
+    let (workspace, rx) = open(&tmp.path().join("db.sqlite"));
+    workspace.add_root(ws.to_str().unwrap(), None).unwrap();
+
+    let started = Instant::now();
+    workspace.start_watching().unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "avvio lento: {:?}",
+        started.elapsed()
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    drain(&rx);
+
+    // Attività continua nelle cartelle pesanti: nessun evento.
+    for round in 0..5 {
+        for dir in &heavy {
+            for i in 0..40 {
+                let sub = dir.join(format!("pkg{i}"));
+                std::fs::write(sub.join("f0.js"), format!("{round}")).unwrap();
+                std::fs::write(sub.join("tmp.js"), "t").unwrap();
+                std::fs::remove_file(sub.join("tmp.js")).unwrap();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let noisy = wait_for(&rx, Duration::from_secs(2), |_| true);
+    assert!(!noisy, "le cartelle pesanti hanno prodotto eventi");
+
+    // Una modifica vera nel repository arriva comunque.
+    write(
+        &api.join("README.md"),
+        "modificato
+",
+    );
+    let api_key = key(&api);
+    let seen = wait_for(&rx, Duration::from_secs(15), |e| match e {
+        WorkspaceEvent::NodeHealthChanged(c) => c
+            .services
+            .iter()
+            .any(|s| s.id == api_key && s.git.as_ref().is_some_and(|g| g.dirty)),
+        WorkspaceEvent::TreeChanged(_) => false,
+    });
+    assert!(seen, "il watcher non ha segnalato la modifica");
+    workspace.stop_watching();
+}
