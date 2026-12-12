@@ -17,6 +17,18 @@ fn main() {
         "open_in_file_manager",
         "detect_tools",
         "set_window_effect",
+        "plan_job",
+        "start_job",
+        "cancel_job",
+        "list_jobs",
+        "get_job",
+        "subscribe_job_log",
+        "unsubscribe_job_log",
+        "read_step_log",
+        "get_error_report",
+        "archive_errors",
+        "list_branches",
+        "open_job_folder",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("errore nella build di Tauri");

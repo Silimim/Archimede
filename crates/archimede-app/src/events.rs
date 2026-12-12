@@ -1,5 +1,6 @@
 //! Eventi verso la UI (§11.3): la UI non fa polling, reagisce ai cambiamenti.
 
+use archimede_core::engine::model::JobSummary;
 use archimede_core::model::{HealthChange, TreeChange};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -13,3 +14,13 @@ pub struct TreeChanged(pub TreeChange);
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 #[tauri_specta(event_name = "node_health_changed")]
 pub struct NodeHealthChanged(pub HealthChange);
+
+/// Un job è cambiato (aggiornamenti raccolti a lotti di ~60 ms dall'engine).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "job_updated")]
+pub struct JobUpdated(pub JobSummary);
+
+/// Un job è terminato (report scritti, log compressi).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "job_finished")]
+pub struct JobFinished(pub JobSummary);

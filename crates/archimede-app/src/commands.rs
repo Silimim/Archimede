@@ -4,7 +4,13 @@
 //! solo responsabile della logica (e dei controlli sui percorsi, §13). Le operazioni sul
 //! filesystem girano su un thread bloccante, mai sul thread dell'IPC.
 
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
 use archimede_core::discovery::Workspace;
+use archimede_core::engine::Engine;
+use archimede_core::engine::model::{BranchUnion, JobPlan, JobRequest, JobSummary};
+use archimede_core::logs::{LogBatch, LogPage, batch_lines};
 use archimede_core::model::{
     OverrideAction, OverrideOutcome, OverrideTarget, OverridesView, ScanOptions, WorkspaceRoot,
     WorkspaceTree,
@@ -12,9 +18,11 @@ use archimede_core::model::{
 use archimede_core::tools::{self, ToolStatus};
 use serde::Serialize;
 use specta::Type;
+use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use tokio_util::sync::CancellationToken;
 
 use crate::state::{Core, CoreState};
 use crate::window_effects::{self, WindowEffect, WindowEffectOutcome};
@@ -253,4 +261,195 @@ pub fn set_window_effect(
     dark: bool,
 ) -> WindowEffectOutcome {
     window_effects::apply(&window, effect, dark)
+}
+
+// --- Operazioni (Fase 3) ------------------------------------------------------------------
+
+/// Intervallo dei lotti di log verso la UI.
+const LOG_BATCH_INTERVAL: Duration = Duration::from_millis(50);
+/// Righe di storico per lotto.
+const BACKLOG_CHUNK: usize = 5000;
+
+fn engine<'a>(state: &'a State<'_, CoreState>) -> Result<&'a Engine, CommandError> {
+    core(state)?
+        .engine
+        .as_ref()
+        .map_err(|reason| CommandError::new("ENGINE_UNAVAILABLE", reason.clone()))
+}
+
+/// Anteprima di un'operazione: preflight su tutti i servizi, nessuna modifica.
+#[tauri::command]
+pub async fn plan_job(
+    state: State<'_, CoreState>,
+    request: JobRequest,
+) -> Result<JobPlan, CommandError> {
+    Ok(engine(&state)?.plan(request).await?)
+}
+
+/// Avvia un'operazione (ripete il preflight; `PREFLIGHT_BLOCKED` se non può partire).
+#[tauri::command]
+pub async fn start_job(
+    state: State<'_, CoreState>,
+    request: JobRequest,
+) -> Result<JobSummary, CommandError> {
+    Ok(engine(&state)?.start(request).await?)
+}
+
+/// Annulla un job in corso (`false` se è già terminato).
+#[tauri::command]
+pub async fn cancel_job(state: State<'_, CoreState>, job_id: String) -> Result<bool, CommandError> {
+    Ok(engine(&state)?.cancel(&job_id))
+}
+
+/// Gli ultimi job, dal più recente.
+#[tauri::command]
+pub async fn list_jobs(
+    state: State<'_, CoreState>,
+    limit: u32,
+) -> Result<Vec<JobSummary>, CommandError> {
+    let engine = engine(&state)?.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.list_jobs(limit.clamp(1, 500)))
+        .await
+        .map_err(|e| CommandError::new("INTERNAL_PANIC", e.to_string()))?
+        .map_err(Into::into)
+}
+
+/// Un job.
+#[tauri::command]
+pub async fn get_job(
+    state: State<'_, CoreState>,
+    job_id: String,
+) -> Result<JobSummary, CommandError> {
+    Ok(engine(&state)?.job(&job_id)?)
+}
+
+/// Segue il log di un job: lo storico e poi le nuove righe arrivano sul canale a lotti
+/// (~50 ms). Restituisce l'id della sottoscrizione per `unsubscribe_job_log`.
+#[tauri::command]
+pub async fn subscribe_job_log(
+    state: State<'_, CoreState>,
+    job_id: String,
+    channel: Channel<LogBatch>,
+) -> Result<u32, CommandError> {
+    let core = core(&state)?;
+    let engine = engine(&state)?.clone();
+    let (backlog, live) = engine.subscribe_logs(&job_id);
+    let id = core.next_subscription.fetch_add(1, Ordering::Relaxed);
+    let token = CancellationToken::new();
+    if let Ok(mut subs) = core.log_subscriptions.lock() {
+        subs.insert(id, token.clone());
+    }
+    tauri::async_runtime::spawn(async move {
+        for chunk in backlog.chunks(BACKLOG_CHUNK) {
+            let batch = LogBatch {
+                job_id: job_id.clone(),
+                lines: chunk.to_vec(),
+                dropped: 0,
+            };
+            if channel.send(batch).is_err() {
+                return;
+            }
+        }
+        if let Some(rx) = live {
+            tokio::select! {
+                () = batch_lines(job_id, rx, LOG_BATCH_INTERVAL, |batch| channel.send(batch).is_ok()) => {}
+                () = token.cancelled() => {}
+            }
+        }
+    });
+    Ok(id)
+}
+
+/// Smette di seguire un log.
+#[tauri::command]
+pub async fn unsubscribe_job_log(
+    state: State<'_, CoreState>,
+    subscription: u32,
+) -> Result<(), CommandError> {
+    let core = core(&state)?;
+    if let Ok(mut subs) = core.log_subscriptions.lock()
+        && let Some(token) = subs.remove(&subscription)
+    {
+        token.cancel();
+    }
+    Ok(())
+}
+
+/// Log completo (dal file) di un tentativo di uno step.
+#[tauri::command]
+pub async fn read_step_log(
+    state: State<'_, CoreState>,
+    job_id: String,
+    step_id: String,
+    attempt: u32,
+    max_lines: u32,
+) -> Result<LogPage, CommandError> {
+    let engine = engine(&state)?.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        engine.read_log(
+            &job_id,
+            &step_id,
+            attempt.max(1),
+            max_lines.clamp(1, 200_000) as usize,
+        )
+    })
+    .await
+    .map_err(|e| CommandError::new("INTERNAL_PANIC", e.to_string()))?
+    .map_err(|e| CommandError::new("LOG_NOT_FOUND", e.to_string()))
+}
+
+/// Report Markdown di uno step fallito (§8.6).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorReportView {
+    /// Percorso del file.
+    pub path: String,
+    /// Contenuto Markdown.
+    pub markdown: String,
+}
+
+/// Il report di uno step fallito.
+#[tauri::command]
+pub async fn get_error_report(
+    state: State<'_, CoreState>,
+    job_id: String,
+    step_id: String,
+) -> Result<ErrorReportView, CommandError> {
+    let (path, markdown) = engine(&state)?.error_report(&job_id, &step_id)?;
+    Ok(ErrorReportView {
+        path: path.display().to_string(),
+        markdown,
+    })
+}
+
+/// Archivia gli errori aperti dei servizi di un nodo; restituisce quanti ne ha chiusi.
+#[tauri::command]
+pub async fn archive_errors(
+    state: State<'_, CoreState>,
+    node_id: String,
+) -> Result<u32, CommandError> {
+    let closed = engine(&state)?.archive_errors(&node_id)?;
+    Ok(u32::try_from(closed).unwrap_or(u32::MAX))
+}
+
+/// Unione dei branch dei servizi di un nodo (dialog di cambio branch, §7.1).
+#[tauri::command]
+pub async fn list_branches(
+    state: State<'_, CoreState>,
+    node_id: String,
+) -> Result<BranchUnion, CommandError> {
+    Ok(engine(&state)?.list_branches(&node_id).await?)
+}
+
+/// Apre la cartella dei log di un job nel file manager.
+#[tauri::command]
+pub async fn open_job_folder(
+    app: AppHandle,
+    state: State<'_, CoreState>,
+    job_id: String,
+) -> Result<(), CommandError> {
+    let dir = engine(&state)?.job_dir(&job_id)?;
+    app.opener()
+        .open_path(dir.display().to_string(), None::<&str>)
+        .map_err(|e| CommandError::new("PROCESS_SPAWN_FAILED", e.to_string()))
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-archive-errors"
+description = "Enables the archive_errors command without any pre-configured scope."
+commands.allow = ["archive_errors"]
+
+[[permission]]
+identifier = "deny-archive-errors"
+description = "Denies the archive_errors command without any pre-configured scope."
+commands.deny = ["archive_errors"]
