@@ -14,6 +14,7 @@ pub mod discovery;
 pub mod engine;
 pub mod errors;
 pub mod logging;
+pub mod logs;
 pub mod model;
 pub mod paths;
 pub mod process;
