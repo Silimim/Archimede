@@ -9,6 +9,7 @@ use archimede_core::model::{
     OverrideAction, OverrideOutcome, OverrideTarget, OverridesView, ScanOptions, WorkspaceRoot,
     WorkspaceTree,
 };
+use archimede_core::tools::{self, ToolStatus};
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, State};
@@ -16,6 +17,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::state::{Core, CoreState};
+use crate::window_effects::{self, WindowEffect, WindowEffectOutcome};
 
 /// Errore restituito da un comando alla UI.
 #[derive(Debug, Clone, Serialize, Type)]
@@ -210,4 +212,45 @@ pub async fn open_on_github(
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| CommandError::new("PROCESS_SPAWN_FAILED", e.to_string()))
+}
+
+/// Apre la cartella di un servizio o di un progetto nel file manager del sistema. Il
+/// percorso è ricavato dall'albero del workspace, mai passato dalla UI.
+#[tauri::command]
+pub async fn open_in_file_manager(
+    app: AppHandle,
+    state: State<'_, CoreState>,
+    node_id: String,
+) -> Result<(), CommandError> {
+    let path = on_workspace(&state, move |w| Ok(w.node_path(&node_id)?)).await?;
+    if !path.is_dir() {
+        return Err(CommandError::new(
+            "NODE_NO_PATH",
+            format!("la cartella {} non esiste più", path.display()),
+        ));
+    }
+    app.opener()
+        .open_path(path.display().to_string(), None::<&str>)
+        .map_err(|e| CommandError::new("PROCESS_SPAWN_FAILED", e.to_string()))
+}
+
+/// Rileva gli strumenti esterni (git, docker, agy, gh): presenza nel `PATH` e, per
+/// Docker, se il demone sembra avviato. Non lancia processi.
+#[tauri::command]
+pub async fn detect_tools() -> Result<Vec<ToolStatus>, CommandError> {
+    tauri::async_runtime::spawn_blocking(tools::detect)
+        .await
+        .map_err(|e| CommandError::new("INTERNAL_PANIC", e.to_string()))
+}
+
+/// Applica un effetto di sistema dietro la finestra (Mica su Windows 11) per il tier
+/// "Alto". Comando sincrono: Tauri lo esegue sul thread principale, come richiesto
+/// dalle API della finestra.
+#[tauri::command]
+pub fn set_window_effect(
+    window: tauri::WebviewWindow,
+    effect: WindowEffect,
+    dark: bool,
+) -> WindowEffectOutcome {
+    window_effects::apply(&window, effect, dark)
 }

@@ -18,6 +18,7 @@ pub mod model;
 pub mod paths;
 pub mod process;
 pub mod store;
+pub mod tools;
 
 mod error;
 

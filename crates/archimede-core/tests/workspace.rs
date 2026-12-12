@@ -425,3 +425,37 @@ fn watcher_reports_changes() {
     workspace.stop_watching();
     assert!(!workspace.is_watching());
 }
+
+#[test]
+fn node_paths_come_from_the_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = layout(tmp.path());
+    let (workspace, _rx) = open(&tmp.path().join("db.sqlite"));
+    let tree = workspace.add_root(ws.to_str().unwrap(), None).unwrap();
+
+    let shop = tree.projects.iter().find(|p| p.name == "shop").unwrap();
+    let api = shop.services.iter().find(|s| s.name == "api").unwrap();
+    assert_eq!(
+        workspace.node_path(&api.id).unwrap(),
+        PathBuf::from(&api.path)
+    );
+    assert_eq!(
+        key(&workspace.node_path(&shop.id).unwrap()),
+        key(&ws.join("shop"))
+    );
+    assert_eq!(
+        workspace.node_path("c:/non/esiste").unwrap_err().code(),
+        "NODE_NOT_FOUND"
+    );
+
+    let created = workspace
+        .apply_override(OverrideAction::CreateProject {
+            name: "Vuoto".into(),
+        })
+        .unwrap();
+    let manual = created.created_id.unwrap();
+    assert_eq!(
+        workspace.node_path(&manual).unwrap_err().code(),
+        "NODE_NO_PATH"
+    );
+}

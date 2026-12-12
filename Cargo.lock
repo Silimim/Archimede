@@ -97,6 +97,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-specta",
  "tracing",
+ "window-vibrancy",
 ]
 
 [[package]]

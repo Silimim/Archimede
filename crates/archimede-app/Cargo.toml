@@ -29,5 +29,9 @@ tauri-plugin-opener.workspace = true
 tauri-specta.workspace = true
 tracing.workspace = true
 
+# Mica/Acrylic su Windows 11 per il tier "Alto" (§12.3).
+[target.'cfg(windows)'.dependencies]
+window-vibrancy.workspace = true
+
 [lints]
 workspace = true

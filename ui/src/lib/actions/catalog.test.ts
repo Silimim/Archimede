@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+import { findNode, type NodeRef } from '../canvas/scene';
+import { demoTree } from '../demo';
+import { t } from '../i18n';
+import type { ToolHealth } from '../stores/tools.svelte';
+import type { ToolId } from '../bindings';
+import type { Tree } from '../workspace';
+import { actionsFor, descendantServices, IMMEDIATE, type ActionId } from './catalog';
+
+const tree = demoTree();
+
+function ref(id: string, from: Tree = tree): NodeRef {
+  const r = findNode(from, id);
+  if (!r) throw new Error(`nodo ${id} non trovato`);
+  return r;
+}
+
+function menu(id: string, tools: Partial<Record<ToolId, ToolHealth>> = {}, from: Tree = tree) {
+  const entries = actionsFor(ref(id, from), {
+    tree: from,
+    tool: (tool) => tools[tool] ?? 'ok',
+  });
+  return new Map(entries.map((e) => [e.id, e]));
+}
+
+const PHASE_1: ActionId[] = ['rename', 'move', 'merge', 'split', 'exclude'];
+
+describe('menu contestuale (§6.2)', () => {
+  it('le voci dipendono dal livello', () => {
+    const group = menu('group:1');
+    const project = menu('demo:/shop');
+    const service = menu('demo:/shop/api');
+    expect(group.has('analyze')).toBe(false);
+    expect(group.has('openFileManager')).toBe(false);
+    expect(project.has('retryFailed')).toBe(true);
+    expect(project.has('openGithub')).toBe(false);
+    expect(service.has('retryFailed')).toBe(false);
+    expect(service.has('openGithub')).toBe(true);
+  });
+
+  it('le azioni delle fasi successive sono disabilitate con un motivo', () => {
+    const service = menu('demo:/shop/api');
+    for (const id of ['pull', 'switchBranch', 'dockerBuild', 'showLog'] as ActionId[]) {
+      const entry = service.get(id);
+      expect(entry?.enabled).toBe(false);
+      expect(entry?.reason).toBeTruthy();
+    }
+  });
+
+  it('le azioni già possibili con la Fase 1 sono attive', () => {
+    const project = menu('demo:/shop');
+    for (const id of [...PHASE_1, 'openFileManager'] as ActionId[]) {
+      expect(project.get(id)?.enabled, id).toBe(true);
+    }
+    expect(menu('demo:/shop/api').get('openGithub')?.enabled).toBe(true);
+    expect(IMMEDIATE.has('openGithub')).toBe(true);
+  });
+
+  it('il motivo di Docker spiega cosa manca', () => {
+    expect(menu('demo:/blog').get('dockerBuild')?.reason).toBe(t('reason.noDockerfile'));
+    expect(menu('demo:/shop', { docker: 'stopped' }).get('dockerBuild')?.reason).toBe(
+      t('reason.dockerStopped'),
+    );
+    expect(menu('demo:/shop', { docker: 'missing' }).get('dockerPush')?.reason).toBe(
+      t('reason.dockerMissing'),
+    );
+    expect(menu('demo:/shop', { git: 'missing' }).get('pull')?.reason).toBe(t('reason.gitMissing'));
+    expect(menu('demo:/shop', { agy: 'missing' }).get('analyze')?.reason).toBe(
+      t('reason.agyMissing'),
+    );
+  });
+
+  it('organizzazione: casi non applicabili', () => {
+    expect(menu('demo:/shop/api').get('merge')?.reason).toBe(t('reason.mergeService'));
+    expect(menu('demo:/blog').get('split')?.reason).toBe(t('reason.splitNeedsTwo'));
+    expect(menu('demo:/blog/blog').get('split')?.reason).toBe(t('reason.alreadyAlone'));
+    expect(menu('group:1').get('exclude')?.reason).toBe(t('reason.excludeGroup'));
+    expect(menu('group:1').get('move')?.enabled).toBe(false);
+  });
+
+  it('un servizio senza GitHub non si apre su GitHub', () => {
+    const noGithub: Tree = {
+      ...tree,
+      projects: tree.projects.map((p) => ({
+        ...p,
+        services: p.services.map((s) => (s.git ? { ...s, git: { ...s.git, github: null } } : s)),
+      })),
+    };
+    expect(menu('demo:/shop/api', {}, noGithub).get('openGithub')?.enabled).toBe(false);
+  });
+
+  it('solo i progetti manuali si possono eliminare', () => {
+    expect(menu('demo:/shop').has('deleteProject')).toBe(false);
+    const manual: Tree = {
+      ...tree,
+      projects: tree.projects.map((p) =>
+        p.id === 'demo:/shop' ? { ...p, origin: 'manual', anchorPath: null } : p,
+      ),
+    };
+    const entries = menu('demo:/shop', {}, manual);
+    expect(entries.get('deleteProject')?.enabled).toBe(true);
+    expect(entries.get('openFileManager')?.enabled).toBe(false);
+    expect(entries.get('exclude')?.enabled).toBe(false);
+  });
+
+  it('i servizi di un gruppo sono quelli dei suoi progetti', () => {
+    expect(descendantServices(ref('group:1'), tree)).toHaveLength(6);
+  });
+});
