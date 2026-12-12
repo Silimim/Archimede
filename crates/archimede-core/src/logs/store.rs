@@ -95,7 +95,12 @@ impl JobLogs {
     /// # Errors
     ///
     /// Se il file non può essere creato.
-    pub fn step(&self, step_id: &str, attempt: u32, redactor: Redactor) -> io::Result<Arc<StepLog>> {
+    pub fn step(
+        &self,
+        step_id: &str,
+        attempt: u32,
+        redactor: Redactor,
+    ) -> io::Result<Arc<StepLog>> {
         let path = self.dir.join(format!("{step_id}.a{attempt}.log"));
         let writer = BufWriter::new(File::create(&path)?);
         let log = Arc::new(StepLog {
@@ -117,10 +122,7 @@ impl JobLogs {
 
     /// Le righe in memoria di tutti gli step, in ordine.
     pub fn backlog(&self) -> Vec<LogLine> {
-        let mut lines: Vec<LogLine> = lock(&self.steps)
-            .iter()
-            .flat_map(|s| s.lines())
-            .collect();
+        let mut lines: Vec<LogLine> = lock(&self.steps).iter().flat_map(|s| s.lines()).collect();
         lines.sort_by_key(|l| l.seq);
         lines
     }
@@ -211,7 +213,12 @@ impl StepLog {
     pub fn tail_text(&self, n: usize) -> Vec<String> {
         let inner = lock(&self.inner);
         let skip = inner.ring.len().saturating_sub(n);
-        inner.ring.iter().skip(skip).map(|l| l.text.clone()).collect()
+        inner
+            .ring
+            .iter()
+            .skip(skip)
+            .map(|l| l.text.clone())
+            .collect()
     }
 
     /// Percorso del file (prima della compressione).
@@ -386,7 +393,9 @@ impl LogStore {
         if !safe_id(step_id) {
             return Err(invalid(step_id));
         }
-        let plain = self.job_dir(job_id)?.join(format!("{step_id}.a{attempt}.log"));
+        let plain = self
+            .job_dir(job_id)?
+            .join(format!("{step_id}.a{attempt}.log"));
         let gz = plain.with_extension("log.gz");
         Ok(if gz.exists() || !plain.exists() {
             gz
@@ -659,7 +668,11 @@ mod tests {
 
         let received = rx.try_recv().unwrap();
         assert_eq!(received.text, "ciao");
-        assert_eq!(rx.try_recv().unwrap().text, "token=***", "redatto prima dell'invio");
+        assert_eq!(
+            rx.try_recv().unwrap().text,
+            "token=***",
+            "redatto prima dell'invio"
+        );
         assert_eq!(step.tail_text(2), vec!["token=***", "fine"]);
 
         step.close();
@@ -670,7 +683,10 @@ mod tests {
         assert_eq!(texts, vec!["ciao", "token=***", "fine"]);
         assert_eq!(page.lines[1].stream, Stream::Err);
         let raw = std::fs::read_to_string(tmp.path().join("j1/s1.a1.log")).unwrap();
-        assert!(!raw.contains("segreto123"), "il segreto non arriva su disco");
+        assert!(
+            !raw.contains("segreto123"),
+            "il segreto non arriva su disco"
+        );
     }
 
     #[test]

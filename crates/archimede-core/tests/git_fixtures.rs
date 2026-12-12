@@ -4,6 +4,8 @@
 //! `# exit:`) seguita dall'output reale di git (con `LC_ALL=C`). Le fixture si rigenerano
 //! con `tests/fixtures/git/genera.sh`.
 
+#![allow(clippy::unwrap_used)]
+
 use std::path::PathBuf;
 
 use archimede_core::errors::git::{GitOp, classify};

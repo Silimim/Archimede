@@ -39,7 +39,10 @@ const RULES: &[Rule] = &[
     Rule {
         code: codes::GIT_INDEX_LOCKED,
         ops: &[],
-        needles: &[".lock': file exists", "another git process seems to be running"],
+        needles: &[
+            ".lock': file exists",
+            "another git process seems to be running",
+        ],
     },
     Rule {
         code: codes::GIT_STASH_CONFLICT,
@@ -70,7 +73,10 @@ const RULES: &[Rule] = &[
     Rule {
         code: codes::GIT_REPO_INVALID,
         ops: &[],
-        needles: &["not a git repository (or any", "fatal: not a git repository"],
+        needles: &[
+            "not a git repository (or any",
+            "fatal: not a git repository",
+        ],
     },
     Rule {
         code: codes::GIT_AUTH_FAILED,
@@ -366,8 +372,8 @@ mod tests {
             assert!(validate_branch_name(ok).is_ok(), "{ok}");
         }
         for bad in [
-            "", "-x", "--force", "a..b", "a b", "a~1", "a^", "a:b", "a?", "a*", "a[", "a\\b",
-            "/a", "a/", "a//b", ".a", "a/.b", "a.lock", "a.", "HEAD", "a@{1}", "a\tb",
+            "", "-x", "--force", "a..b", "a b", "a~1", "a^", "a:b", "a?", "a*", "a[", "a\\b", "/a",
+            "a/", "a//b", ".a", "a/.b", "a.lock", "a.", "HEAD", "a@{1}", "a\tb",
         ] {
             let err = validate_branch_name(bad).unwrap_err();
             assert_eq!(err.code, codes::GIT_BRANCH_INVALID, "{bad}");

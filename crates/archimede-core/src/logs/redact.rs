@@ -212,10 +212,7 @@ mod tests {
     #[test]
     fn ordinary_lines_are_untouched_and_not_copied() {
         let line = "Switched to branch 'develop'";
-        assert!(matches!(
-            Redactor::default().redact(line),
-            Cow::Borrowed(_)
-        ));
+        assert!(matches!(Redactor::default().redact(line), Cow::Borrowed(_)));
         assert_eq!(r("Already up to date."), "Already up to date.");
     }
 

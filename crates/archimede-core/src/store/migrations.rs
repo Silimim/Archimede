@@ -37,6 +37,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "workspace",
         sql: include_str!("sql/0002_workspace.sql"),
     },
+    Migration {
+        version: 3,
+        name: "jobs",
+        sql: include_str!("sql/0003_jobs.sql"),
+    },
 ];
 
 /// Esito di [`migrate`].
@@ -226,6 +231,9 @@ mod tests {
             "service_overrides",
             "exclusions",
             "scan_cache",
+            "jobs",
+            "job_steps",
+            "open_errors",
         ] {
             assert!(table_exists(&conn, table), "tabella {table} mancante");
         }

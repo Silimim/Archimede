@@ -93,7 +93,11 @@ impl ErrorReport {
 
         let _ = writeln!(md, "\n## Diagnosi\n{}", capitalize(&e.message));
         if let Some(detail) = &e.detail {
-            let _ = writeln!(md, "\nMessaggio dello strumento: `{}`", detail.replace('`', "'"));
+            let _ = writeln!(
+                md,
+                "\nMessaggio dello strumento: `{}`",
+                detail.replace('`', "'")
+            );
         }
         let _ = writeln!(md, "\nSuggerimento: {}", e.suggestion);
 

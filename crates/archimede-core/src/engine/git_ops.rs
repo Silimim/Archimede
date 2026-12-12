@@ -1,0 +1,222 @@
+//! Esecuzione degli step git (§7.1, §7.2) con la CLI `git`.
+//!
+//! - fetch: `git fetch`;
+//! - pull: `git pull --no-rebase --ff-only` (divergenza → `GIT_NOT_FAST_FORWARD`, nessuna
+//!   modifica);
+//! - cambio branch: branch di partenza registrato **prima** di toccare qualcosa, stash
+//!   automatico facoltativo, `git switch`; se il cambio fallisce e lo stash era stato
+//!   creato, lo stash viene riapplicato subito (il servizio torna com'era);
+//! - ripristino stash: `git stash pop` dello stash con il messaggio del job.
+//!
+//! I nomi di branch sono validati in pianificazione e passati dopo `--` dove git lo
+//! permette (§13).
+
+use std::path::PathBuf;
+
+use super::runner::StepContext;
+use super::steps::{StepAction, SwitchMode};
+use crate::adapters::git::cli::find_stash;
+use crate::adapters::git::inspect::{self, RepoInspection};
+use crate::errors::git::{GitOp, classify, validate_branch_name};
+use crate::errors::{OpError, codes};
+use crate::process::ProcessOutput;
+
+/// Esegue uno step git. `Ok` porta un'eventuale nota sull'esito.
+pub(crate) async fn execute(
+    ctx: &StepContext,
+    action: &StepAction,
+) -> Result<Option<String>, OpError> {
+    match action {
+        StepAction::GitFetch => {
+            git_ok(ctx, GitOp::Fetch, &["fetch"]).await?;
+            Ok(None)
+        }
+        StepAction::GitPull => {
+            ensure_unlocked(ctx).await?;
+            let out = git_ok(ctx, GitOp::Pull, &["pull", "--no-rebase", "--ff-only"]).await?;
+            let up_to_date = out
+                .tail
+                .iter()
+                .any(|l| l.contains("Already up to date") || l.contains("Already up-to-date"));
+            Ok(up_to_date.then(|| "già aggiornato".to_owned()))
+        }
+        StepAction::GitSwitch {
+            branch,
+            mode,
+            stash,
+        } => switch(ctx, branch, mode, stash.as_deref()).await,
+        StepAction::GitRestoreStash { message } => {
+            ensure_unlocked(ctx).await?;
+            restore_stash(ctx, message).await
+        }
+    }
+}
+
+/// Esegue git e classifica un exit code diverso da zero.
+async fn git_ok(ctx: &StepContext, op: GitOp, args: &[&str]) -> Result<ProcessOutput, OpError> {
+    let out = ctx.git(args, false).await?;
+    if out.success() {
+        Ok(out)
+    } else {
+        let mut err = classify(op, out.exit_code(), &out.tail);
+        err.command = Some(out.command.clone());
+        Err(err)
+    }
+}
+
+async fn inspect_repo(ctx: &StepContext) -> Result<RepoInspection, OpError> {
+    let path = PathBuf::from(&ctx.service.path);
+    tokio::task::spawn_blocking(move || inspect::inspect(&path))
+        .await
+        .map_err(|e| OpError::new(codes::INTERNAL_PANIC).with_detail(e.to_string()))?
+        .map_err(|message| OpError::new(codes::GIT_REPO_INVALID).with_detail(message))
+}
+
+/// Un `index.lock` comparso dopo il preflight (un altro processo git): ci si ferma senza
+/// toccarlo (§8.8).
+async fn ensure_unlocked(ctx: &StepContext) -> Result<(), OpError> {
+    let repo = inspect_repo(ctx).await?;
+    if let Some(op) = repo.in_progress {
+        return Err(OpError::new(codes::GIT_OPERATION_IN_PROGRESS)
+            .with_detail(format!("{} in corso", op.label())));
+    }
+    match repo.index_lock {
+        Some((lock, _)) => {
+            Err(OpError::new(codes::GIT_INDEX_LOCKED).with_detail(lock.display().to_string()))
+        }
+        None => Ok(()),
+    }
+}
+
+async fn switch(
+    ctx: &StepContext,
+    branch: &str,
+    mode: &SwitchMode,
+    stash: Option<&str>,
+) -> Result<Option<String>, OpError> {
+    if !matches!(mode, SwitchMode::Detach { .. }) {
+        validate_branch_name(branch)?;
+    }
+    let repo = inspect_repo(ctx).await?;
+    if let Some(op) = repo.in_progress {
+        return Err(OpError::new(codes::GIT_OPERATION_IN_PROGRESS)
+            .with_detail(format!("{} in corso", op.label())));
+    }
+    if let Some((lock, _)) = &repo.index_lock {
+        return Err(OpError::new(codes::GIT_INDEX_LOCKED).with_detail(lock.display().to_string()));
+    }
+    // Branch di partenza registrato nel journal prima di toccare il repository.
+    ctx.record(|d| {
+        if d.start_branch.is_none() && d.start_head.is_none() {
+            d.start_branch.clone_from(&repo.branch);
+            d.start_head.clone_from(&repo.head);
+        }
+    });
+    let already = match mode {
+        SwitchMode::Detach { commit } => repo.detached && repo.head.as_deref() == Some(commit),
+        _ => repo.branch.as_deref() == Some(branch),
+    };
+    if already {
+        ctx.log.system(&format!("Già su {branch}: niente da fare"));
+        return Ok(Some(format!("già su {branch}")));
+    }
+
+    let mut stashed: Option<&str> = None;
+    if let Some(message) = stash
+        && repo.dirty.as_ref().is_ok_and(|d| *d)
+    {
+        ctx.record(|d| d.stash = Some(message.to_owned()));
+        let out = git_ok(ctx, GitOp::Stash, &["stash", "push", "-m", message]).await;
+        match out {
+            Ok(out)
+                if out
+                    .tail
+                    .iter()
+                    .any(|l| l.contains("No local changes to save")) =>
+            {
+                ctx.record(|d| d.stash = None);
+            }
+            Ok(_) => {
+                ctx.log
+                    .system(&format!("Modifiche messe da parte nello stash «{message}»"));
+                stashed = Some(message);
+            }
+            Err(err) => {
+                ctx.record(|d| d.stash = None);
+                return Err(err);
+            }
+        }
+    }
+
+    let start_point;
+    let args: Vec<&str> = match mode {
+        SwitchMode::Local => vec!["switch", "--no-guess", "--", branch],
+        SwitchMode::Track { remote } => {
+            start_point = format!("{remote}/{branch}");
+            vec!["switch", "-c", branch, "--track", &start_point]
+        }
+        SwitchMode::Create { start_point } => {
+            vec!["switch", "--no-track", "-c", branch, start_point]
+        }
+        SwitchMode::Detach { commit } => vec!["switch", "--detach", commit],
+    };
+    if args
+        .iter()
+        .skip(1)
+        .any(|a| a.starts_with('-') && !KNOWN_FLAGS.contains(a))
+    {
+        return Err(OpError::new(codes::GIT_BRANCH_INVALID).with_detail("argomento non ammesso"));
+    }
+    match git_ok(ctx, GitOp::Switch, &args).await {
+        Ok(_) => {
+            ctx.record(|d| d.switched = true);
+            Ok(stashed.map(|m| format!("modifiche nello stash «{m}»")))
+        }
+        Err(err) => {
+            if let Some(message) = stashed {
+                // Il cambio non è avvenuto: si riapplica subito lo stash.
+                ctx.log
+                    .system("Cambio di branch fallito: ripristino dello stash automatico");
+                match restore_stash(ctx, message).await {
+                    Ok(_) => ctx.record(|d| {
+                        d.stash = None;
+                    }),
+                    Err(pop) => ctx.log.system(&format!(
+                        "Ripristino dello stash non riuscito ({}): lo stash è conservato",
+                        pop.code
+                    )),
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+const KNOWN_FLAGS: &[&str] = &[
+    "--no-guess",
+    "--",
+    "-c",
+    "--track",
+    "--no-track",
+    "--detach",
+];
+
+async fn restore_stash(ctx: &StepContext, message: &str) -> Result<Option<String>, OpError> {
+    let list = ctx
+        .git(&["stash", "list", "--format=%gd%x09%gs"], true)
+        .await?;
+    if !list.success() {
+        let mut err = classify(GitOp::Other, list.exit_code(), &list.tail);
+        err.command = Some(list.command.clone());
+        return Err(err);
+    }
+    let Some(reference) = find_stash(&list.stdout, message) else {
+        ctx.log.system(&format!(
+            "Nessuno stash «{message}»: già ripristinato o rimosso"
+        ));
+        return Ok(Some("nessuno stash da ripristinare".to_owned()));
+    };
+    git_ok(ctx, GitOp::StashPop, &["stash", "pop", &reference]).await?;
+    ctx.log.system(&format!("Stash «{message}» ripristinato"));
+    Ok(Some("stash ripristinato".to_owned()))
+}

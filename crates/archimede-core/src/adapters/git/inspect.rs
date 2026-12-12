@@ -1,0 +1,271 @@
+//! Ispezione di un repository per i controlli preliminari (§8.2) e il dialog dei branch
+//! (§7.1): solo lettura con gix, nessun processo, nessuna rete.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use gix::bstr::ByteSlice;
+use gix::remote::Direction;
+
+/// Operazione git lasciata a metà nel repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InProgress {
+    /// Merge (`MERGE_HEAD`).
+    Merge,
+    /// Rebase (`rebase-merge/`, `rebase-apply/`).
+    Rebase,
+    /// Cherry-pick (`CHERRY_PICK_HEAD`).
+    CherryPick,
+    /// Revert (`REVERT_HEAD`).
+    Revert,
+}
+
+impl InProgress {
+    /// Nome leggibile.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+            Self::CherryPick => "cherry-pick",
+            Self::Revert => "revert",
+        }
+    }
+}
+
+/// Branch remoto (`<remote>/<branch>`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RemoteBranch {
+    /// Nome del remote.
+    pub remote: String,
+    /// Nome del branch sul remote.
+    pub branch: String,
+}
+
+/// Stato di un repository rilevante per le azioni git.
+#[derive(Debug, Clone)]
+pub struct RepoInspection {
+    /// Cartella git del worktree (dove stanno `index` e `index.lock`).
+    pub git_dir: PathBuf,
+    /// Branch corrente.
+    pub branch: Option<String>,
+    /// HEAD (esadecimale).
+    pub head: Option<String>,
+    /// HEAD staccato.
+    pub detached: bool,
+    /// Branch senza commit.
+    pub unborn: bool,
+    /// Modifiche non committate su file tracciati (o il motivo per cui non si sa).
+    pub dirty: Result<bool, String>,
+    /// Operazione lasciata a metà.
+    pub in_progress: Option<InProgress>,
+    /// `index.lock` presente, con la sua data di modifica.
+    pub index_lock: Option<(PathBuf, Option<SystemTime>)>,
+    /// Remote configurati.
+    pub remotes: Vec<String>,
+    /// Upstream del branch corrente (es. `origin/main`), se configurato.
+    pub upstream: Option<String>,
+    /// Branch locali.
+    pub local_branches: Vec<String>,
+    /// Branch remoti (senza `HEAD`).
+    pub remote_branches: Vec<RemoteBranch>,
+    /// Punto di partenza per "crea da branch di default" (`origin/main`, `main`…).
+    pub default_branch: Option<String>,
+}
+
+impl RepoInspection {
+    /// Il branch esiste in locale.
+    pub fn has_local(&self, branch: &str) -> bool {
+        self.local_branches.iter().any(|b| b == branch)
+    }
+
+    /// Remote su cui esiste il branch (preferendo `origin`).
+    pub fn remote_with(&self, branch: &str) -> Option<&str> {
+        let candidates = || self.remote_branches.iter().filter(|r| r.branch == branch);
+        candidates()
+            .find(|r| r.remote == "origin")
+            .or_else(|| candidates().next())
+            .map(|r| r.remote.as_str())
+    }
+}
+
+/// Percorso di `index.lock` di un repository (anche per i worktree collegati).
+///
+/// # Errors
+///
+/// Se il repository non è apribile.
+pub fn index_lock_path(path: &Path) -> Result<PathBuf, String> {
+    let repo = gix::open(path).map_err(|e| format!("repository non apribile: {e}"))?;
+    Ok(repo.git_dir().join("index.lock"))
+}
+
+/// Ispeziona il repository in `path`.
+///
+/// # Errors
+///
+/// Un messaggio leggibile se il percorso non esiste o non è un repository apribile.
+pub fn inspect(path: &Path) -> Result<RepoInspection, String> {
+    if !path.is_dir() {
+        return Err(format!("la cartella {} non esiste più", path.display()));
+    }
+    let repo = gix::open(path).map_err(|e| format!("repository non apribile: {e}"))?;
+    let git_dir = repo.git_dir().to_path_buf();
+
+    let head = repo
+        .head()
+        .map_err(|e| format!("HEAD non leggibile: {e}"))?;
+    let unborn = head.is_unborn();
+    let detached = head.is_detached();
+    let head_name = head.referent_name().map(ToOwned::to_owned);
+    let branch = head_name
+        .as_ref()
+        .map(|n| n.shorten().to_str_lossy().into_owned());
+    let head_id = repo
+        .head_id()
+        .ok()
+        .map(|id| id.detach().to_hex().to_string());
+
+    let upstream = head_name.as_ref().and_then(|name| {
+        match repo.branch_remote_tracking_ref_name(name.as_ref(), Direction::Fetch) {
+            Some(Ok(tracking)) => Some(tracking.shorten().to_str_lossy().into_owned()),
+            _ => None,
+        }
+    });
+
+    let remotes: Vec<String> = repo
+        .remote_names()
+        .iter()
+        .map(|n| n.to_str_lossy().into_owned())
+        .collect();
+
+    let mut local_branches = Vec::new();
+    let mut remote_branches = Vec::new();
+    if let Ok(platform) = repo.references() {
+        if let Ok(iter) = platform.local_branches() {
+            for reference in iter.flatten() {
+                local_branches.push(reference.name().shorten().to_str_lossy().into_owned());
+            }
+        }
+        if let Ok(iter) = platform.remote_branches() {
+            for reference in iter.flatten() {
+                let short = reference.name().shorten().to_str_lossy().into_owned();
+                if let Some(rb) = split_remote(&short, &remotes)
+                    && rb.branch != "HEAD"
+                {
+                    remote_branches.push(rb);
+                }
+            }
+        }
+    }
+    local_branches.sort();
+    remote_branches.sort();
+
+    let default_branch = default_branch(&repo, &remotes, &local_branches);
+
+    let dirty = repo.is_dirty().map_err(|e| e.to_string());
+    let in_progress = in_progress(&git_dir);
+    let lock = git_dir.join("index.lock");
+    let index_lock = lock.exists().then(|| {
+        let modified = std::fs::metadata(&lock).and_then(|m| m.modified()).ok();
+        (lock, modified)
+    });
+
+    Ok(RepoInspection {
+        git_dir,
+        branch,
+        head: head_id,
+        detached,
+        unborn,
+        dirty,
+        in_progress,
+        index_lock,
+        remotes,
+        upstream,
+        local_branches,
+        remote_branches,
+        default_branch,
+    })
+}
+
+/// `origin/feature/x` → remote `origin`, branch `feature/x` (il remote più lungo che
+/// fa da prefisso, perché anche i nomi dei remote possono contenere `/`).
+fn split_remote(short: &str, remotes: &[String]) -> Option<RemoteBranch> {
+    remotes
+        .iter()
+        .filter(|r| {
+            short.len() > r.len() + 1
+                && short.starts_with(r.as_str())
+                && short.as_bytes()[r.len()] == b'/'
+        })
+        .max_by_key(|r| r.len())
+        .map(|r| RemoteBranch {
+            remote: r.clone(),
+            branch: short[r.len() + 1..].to_owned(),
+        })
+}
+
+fn default_branch(repo: &gix::Repository, remotes: &[String], local: &[String]) -> Option<String> {
+    let remote = if remotes.iter().any(|r| r == "origin") {
+        Some("origin")
+    } else {
+        remotes.first().map(String::as_str)
+    };
+    if let Some(remote) = remote {
+        let head_ref = format!("refs/remotes/{remote}/HEAD");
+        if let Ok(Some(reference)) = repo.try_find_reference(head_ref.as_str())
+            && let gix::refs::TargetRef::Symbolic(target) = reference.target()
+        {
+            return Some(target.shorten().to_str_lossy().into_owned());
+        }
+    }
+    ["main", "master", "develop"]
+        .into_iter()
+        .find(|b| local.iter().any(|l| l == b))
+        .map(ToOwned::to_owned)
+}
+
+fn in_progress(git_dir: &Path) -> Option<InProgress> {
+    if git_dir.join("rebase-merge").is_dir() || git_dir.join("rebase-apply").is_dir() {
+        Some(InProgress::Rebase)
+    } else if git_dir.join("MERGE_HEAD").is_file() {
+        Some(InProgress::Merge)
+    } else if git_dir.join("CHERRY_PICK_HEAD").is_file() {
+        Some(InProgress::CherryPick)
+    } else if git_dir.join("REVERT_HEAD").is_file() {
+        Some(InProgress::Revert)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_prefix_is_the_longest_match() {
+        let remotes = vec![
+            "origin".to_owned(),
+            "team/fork".to_owned(),
+            "team".to_owned(),
+        ];
+        assert_eq!(
+            split_remote("origin/feature/x", &remotes),
+            Some(RemoteBranch {
+                remote: "origin".into(),
+                branch: "feature/x".into()
+            })
+        );
+        assert_eq!(
+            split_remote("team/fork/main", &remotes).unwrap().remote,
+            "team/fork"
+        );
+        assert_eq!(split_remote("altro/main", &remotes), None);
+        assert_eq!(split_remote("origin", &remotes), None);
+    }
+
+    #[test]
+    fn missing_folder_is_reported() {
+        let err = inspect(Path::new("/percorso/che/non/esiste")).unwrap_err();
+        assert!(err.contains("non esiste"));
+    }
+}
