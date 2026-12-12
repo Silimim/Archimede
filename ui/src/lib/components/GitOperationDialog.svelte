@@ -310,7 +310,7 @@
                 <span class="branch">{s.currentBranch ?? '—'}{s.dirty ? ' *' : ''}</span>
                 <span class="what">{outcomeText(s)}</span>
               </li>
-              {#each s.checks.filter((c) => c.status !== 'pass') as c (c.id)}
+              {#each s.checks.filter((c) => c.status !== 'pass' && !outcomeText(s).includes(c.message)) as c (c.id)}
                 <li class="check-row {c.status}">{c.message}</li>
               {/each}
             {/each}
@@ -444,6 +444,12 @@
   .blocked,
   .error {
     color: var(--state-err);
+  }
+
+  .blocked {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .services {

@@ -167,9 +167,10 @@
 </div>
 
 <style>
+  /* Colonna flessibile: la nota è facoltativa e la lista (contain: strict) prende il resto. */
   .viewer {
-    display: grid;
-    grid-template-rows: auto auto 1fr;
+    display: flex;
+    flex-direction: column;
     height: 100%;
     min-height: 0;
   }
@@ -245,6 +246,7 @@
 
   .lines {
     position: relative;
+    flex: 1 1 0;
     min-height: 0;
     overflow: auto;
     font-family: var(--font-mono);
