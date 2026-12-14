@@ -516,6 +516,13 @@ export const it = {
   'settings.info': 'Informazioni',
   'settings.version': 'Versione',
   'settings.dataDir': 'Dati',
+  'settings.updateCheck': 'Cerca aggiornamenti',
+  'settings.updateInstall': 'Installa la {version} e riavvia',
+  'settings.updateNone': 'Archimede è aggiornato.',
+  'settings.updateAvailable': 'È disponibile la versione {version}.',
+  'settings.updateInstalling': 'Download e installazione in corso: l’app si riavvierà.',
+  'settings.updateDisabled': 'Gli aggiornamenti automatici non sono attivi in questa build.',
+  'settings.updateFailed': 'Aggiornamento non riuscito: {message}',
 
   'tier.auto': 'Auto',
   'tier.alto': 'Alto',

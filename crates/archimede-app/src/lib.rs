@@ -7,6 +7,7 @@ mod commands;
 mod events;
 mod github;
 mod state;
+mod updates;
 mod window_effects;
 
 use tauri::Manager;
@@ -73,6 +74,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::github_refresh,
             commands::github_statuses,
             commands::open_github_link,
+            updates::check_update,
+            updates::install_update,
         ])
         .events(collect_events![
             TreeChanged,
@@ -137,6 +140,7 @@ pub fn run() {
         .setup(move |app| {
             builder.mount_events(app)?;
             create_main_window(app)?;
+            updates::register(app)?;
             if let state::CoreState::Ready(core) = app.state::<state::CoreState>().inner() {
                 let _ = core.app.set(app.handle().clone());
                 start_workspace(core.workspace.clone());

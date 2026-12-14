@@ -133,6 +133,13 @@ export const commands = {
 	githubStatuses: (options?: InvokeOptions) => typedError<GithubServiceStatus_Serialize[], CommandError>(__TAURI_INVOKE("github_statuses", undefined, options)),
 	/** Apre nel browser un link di GitHub (run, job, pull request). Solo `https://github.com/`. */
 	openGithubLink: (url: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("open_github_link", { url }, options)),
+	/** Controlla se c'è una versione più recente. */
+	checkUpdate: (options?: InvokeOptions) => typedError<UpdateInfo_Serialize | null, CommandError>(__TAURI_INVOKE("check_update", undefined, options)),
+	/**
+	 * Scarica e installa la versione `version` (quella mostrata all'utente), poi riavvia.
+	 * Se nel frattempo il manifest annuncia un'altra versione non installa nulla.
+	 */
+	installUpdate: (version: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("install_update", { version }, options)),
 };
 
 /** Events */
@@ -3078,6 +3085,29 @@ export type TreeChangeReason =
 
 /**  La struttura dell'albero del workspace è cambiata: la UI rilegge l'albero. */
 export type TreeChanged = TreeChange;
+
+/**  Aggiornamento disponibile. */
+export type UpdateInfo = UpdateInfo_Serialize | UpdateInfo_Deserialize;
+
+/**  Aggiornamento disponibile. */
+export type UpdateInfo_Deserialize = {
+	/**  Versione installata. */
+	currentVersion: string,
+	/**  Versione disponibile. */
+	version: string,
+	/**  Note di rilascio (Markdown), se presenti nel manifest. */
+	notes?: string | null,
+};
+
+/**  Aggiornamento disponibile. */
+export type UpdateInfo_Serialize = {
+	/**  Versione installata. */
+	currentVersion: string,
+	/**  Versione disponibile. */
+	version: string,
+	/**  Note di rilascio (Markdown), se presenti nel manifest. */
+	notes: string | null,
+};
 
 /**  Effetto richiesto dalla UI. */
 export type WindowEffect = 

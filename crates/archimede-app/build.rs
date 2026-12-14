@@ -43,6 +43,8 @@ fn main() {
         "github_refresh",
         "github_statuses",
         "open_github_link",
+        "check_update",
+        "install_update",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("errore nella build di Tauri");

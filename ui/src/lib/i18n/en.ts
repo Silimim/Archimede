@@ -514,6 +514,13 @@ export const en: Record<MessageKey, string> = {
   'settings.saveFailed': 'Could not save the change',
   'settings.info': 'About',
   'settings.version': 'Version',
+  'settings.updateCheck': 'Check for updates',
+  'settings.updateInstall': 'Install {version} and restart',
+  'settings.updateNone': 'Archimede is up to date.',
+  'settings.updateAvailable': 'Version {version} is available.',
+  'settings.updateInstalling': 'Downloading and installing: the app will restart.',
+  'settings.updateDisabled': 'Automatic updates are not enabled in this build.',
+  'settings.updateFailed': 'Update failed: {message}',
   'settings.dataDir': 'Data',
 
   'tier.auto': 'Auto',

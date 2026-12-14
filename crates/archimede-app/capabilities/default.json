@@ -45,6 +45,8 @@
     "allow-github-watch",
     "allow-github-refresh",
     "allow-github-statuses",
-    "allow-open-github-link"
+    "allow-open-github-link",
+    "allow-check-update",
+    "allow-install-update"
   ]
 }

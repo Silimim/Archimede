@@ -16,6 +16,7 @@
     type ThemePreference,
   } from '../stores/settings.svelte';
   import { ui } from '../stores/ui.svelte';
+  import { updates } from '../stores/updates.svelte';
   import { workspace } from '../stores/workspace.svelte';
 
   let open = $state(false);
@@ -453,6 +454,41 @@
           <dt>{t('settings.dataDir')}</dt>
           <dd class="mono">{workspace.appInfo.dataDir}</dd>
         </dl>
+        {#if updates.supported}
+          <div class="row">
+            {#if updates.phase === 'available' || updates.phase === 'installing'}
+              <Button
+                size="sm"
+                variant="primary"
+                loading={updates.phase === 'installing'}
+                onclick={() => updates.install()}
+              >
+                {t('settings.updateInstall', { version: updates.info?.version ?? '' })}
+              </Button>
+            {:else}
+              <Button
+                size="sm"
+                icon="refresh"
+                loading={updates.phase === 'checking'}
+                onclick={() => updates.check()}
+              >
+                {t('settings.updateCheck')}
+              </Button>
+            {/if}
+          </div>
+          <p class="hint" role="status">
+            {#if updates.phase === 'upToDate'}{t('settings.updateNone')}
+            {:else if updates.phase === 'available'}{t('settings.updateAvailable', {
+                version: updates.info?.version ?? '',
+              })}
+            {:else if updates.phase === 'installing'}{t('settings.updateInstalling')}
+            {:else if updates.phase === 'disabled'}{t('settings.updateDisabled')}
+            {:else if updates.phase === 'error'}{t('settings.updateFailed', {
+                message: updates.error ?? '',
+              })}
+            {/if}
+          </p>
+        {/if}
       </section>
     {/if}
   </div>
