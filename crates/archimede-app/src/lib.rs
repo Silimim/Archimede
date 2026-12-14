@@ -136,6 +136,7 @@ pub fn run() {
         })
         .setup(move |app| {
             builder.mount_events(app)?;
+            create_main_window(app)?;
             if let state::CoreState::Ready(core) = app.state::<state::CoreState>().inner() {
                 let _ = core.app.set(app.handle().clone());
                 start_workspace(core.workspace.clone());
@@ -167,6 +168,31 @@ pub fn run() {
             drop(log_guard.take());
         }
     });
+}
+
+/// Crea la finestra principale (in configurazione ha `create: false`). Con
+/// `ARCHIMEDE_HOME` impostata (sviluppo, test, E2E) anche i dati della webview
+/// (localStorage: preferenze, introduzione) stanno lì dentro, invece che nella cartella
+/// condivisa con l'app installata.
+fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
+    let Some(config) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+    else {
+        return Ok(());
+    };
+    let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    let isolated =
+        std::env::var_os(archimede_core::paths::HOME_ENV_VAR).is_some_and(|v| !v.is_empty());
+    if isolated && let Ok(paths) = archimede_core::AppPaths::resolve() {
+        window = window.data_directory(paths.data_dir().join("webview"));
+    }
+    window.build()?;
+    Ok(())
 }
 
 /// Avvio del workspace in background: l'albero dalla cache è già disponibile, qui si
