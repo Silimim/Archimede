@@ -1,0 +1,237 @@
+name: Release
+
+# Bozza di release su GitHub a ogni tag `v*` (es. v1.0.0). La release resta in bozza:
+# la pubblica una persona dopo averla controllata (docs/RELEASE.md).
+#
+# Segreti e variabili del repository (tutti opzionali, li crea e custodisce il
+# proprietario del repository):
+# - secrets.TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD) e vars.TAURI_UPDATER_PUBKEY:
+#   firma dei pacchetti di aggiornamento e `latest.json` per tauri-plugin-updater
+# - secrets.WINDOWS_CERTIFICATE (PFX in base64) + WINDOWS_CERTIFICATE_PASSWORD:
+#   firma del codice degli installer Windows
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    name: Bozza
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release-id: ${{ steps.release.outputs.id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Versione del tag e del progetto
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          npm_version=$(node -p "require('./package.json').version")
+          if [ "$version" != "$cargo_version" ] || [ "$version" != "$npm_version" ]; then
+            echo "::error::il tag $tag non corrisponde alla versione del progetto (Cargo $cargo_version, npm $npm_version)"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Changelog dai commit
+        run: node scripts/changelog.mjs --version "$VERSION" --to "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/notes.md"
+
+      - name: Crea la bozza
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Archimede $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\" and .draft) | .id" | head -n 1)
+          test -n "$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: draft
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # D3: Windows 10/11 x64; Linux x64 compilato su Ubuntu 24.04 LTS (glibc 2.39),
+          # installabile anche sull'ultima Fedora (verificati in `smoke`).
+          - name: Windows
+            os: windows-latest
+          - name: Linux
+            os: ubuntu-24.04
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dipendenze di sistema (WebKitGTK 4.1)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential file patchelf rpm \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Toolchain Rust
+        run: rustup toolchain install
+
+      - name: Dipendenze npm
+        run: npm ci
+
+      - name: Certificato di firma del codice (Windows)
+        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'certificato.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          "WINDOWS_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+
+      - name: Configurazione di release (updater e firma)
+        run: node scripts/release-config.mjs crates/archimede-app/tauri.release.conf.json
+
+      - name: Build e caricamento nella bozza
+        uses: tauri-apps/tauri-action@fce9c6108b31ea247710505d3aaaa893ee6768d4 # action-v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          releaseId: ${{ needs.draft.outputs.release-id }}
+          tagName: ${{ github.ref_name }}
+          releaseDraft: true
+          args: --config crates/archimede-app/tauri.release.conf.json
+          updaterJsonPreferNsis: true
+          retryAttempts: 2
+
+  # D3: i pacchetti Linux si installano e l'app parte su Ubuntu 24.04 LTS e sull'ultima
+  # Fedora (container), con xvfb. Su Windows: installazione silenziosa dell'NSIS.
+  smoke:
+    name: Installazione (${{ matrix.name }})
+    needs: [draft, build]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      # Le bozze sono visibili solo con accesso in scrittura.
+      contents: write
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04 (deb)
+            os: ubuntu-24.04
+            pattern: '*.deb'
+          - name: Ubuntu 24.04 (AppImage)
+            os: ubuntu-24.04
+            pattern: '*.AppImage'
+          - name: Fedora (rpm)
+            os: ubuntu-latest
+            container: fedora:latest
+            pattern: '*.rpm'
+          - name: Windows (NSIS)
+            os: windows-latest
+            pattern: '*-setup.exe'
+    steps:
+      - name: Strumenti nel container Fedora
+        if: matrix.container != ''
+        run: dnf install -y gh xorg-x11-server-Xvfb procps-ng
+
+      # Le bozze non si trovano per tag: gli asset si leggono dall'id della release.
+      - name: Scarica il pacchetto dalla bozza
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.draft.outputs.release-id }}
+          PATTERN: ${{ matrix.pattern }}
+        run: |
+          set -eu
+          mkdir -p pkg
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" \
+            --jq '.[] | "\(.id) \(.name)"' > assets.txt
+          while read -r id name; do
+            case "$name" in
+              $PATTERN)
+                gh api -H 'Accept: application/octet-stream' \
+                  "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "pkg/$name" ;;
+            esac
+          done < assets.txt
+          ls -l pkg
+          test "$(ls pkg | wc -l)" -eq 1
+
+      - name: Installa e avvia (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -eux
+          pkg=$(ls pkg/*)
+          case "$pkg" in
+            *.deb)
+              sudo apt-get update
+              sudo apt-get install -y "./$pkg" xvfb
+              app=archimede ;;
+            *.rpm)
+              dnf install -y "./$pkg"
+              app=archimede ;;
+            *.AppImage)
+              sudo apt-get update
+              sudo apt-get install -y xvfb
+              chmod +x "$pkg"
+              # Senza FUSE nel runner: l'AppImage si estrae e parte.
+              export APPIMAGE_EXTRACT_AND_RUN=1
+              app="./$pkg" ;;
+          esac
+          export ARCHIMEDE_HOME="$RUNNER_TEMP/home"
+          status=0
+          timeout 30 xvfb-run --auto-servernum "$app" || status=$?
+          # 124: ancora in esecuzione dopo 30 s, chiusa da timeout. Qualsiasi altro codice
+          # vuol dire che l'app è uscita da sola.
+          test "$status" -eq 124
+          grep -r "avvio di Archimede" "$ARCHIMEDE_HOME/data/logs"
+
+      - name: Installa e avvia (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem pkg -Filter *.exe | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP 'Archimede'
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$dir" -Wait
+          $exe = Join-Path $dir 'archimede.exe'
+          if (-not (Test-Path $exe)) { throw "archimede.exe non trovato in $dir" }
+          $env:ARCHIMEDE_HOME = Join-Path $env:RUNNER_TEMP 'home'
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 30
+          if ($app.HasExited) { throw "l'app è uscita con codice $($app.ExitCode)" }
+          Stop-Process -Id $app.Id
+          $found = Select-String -Path (Join-Path $env:ARCHIMEDE_HOME 'data\logs\*') -Pattern 'avvio di Archimede' -SimpleMatch
+          if (-not $found) { throw 'messaggio di avvio non trovato nei log' }
+          $found | Select-Object -First 1

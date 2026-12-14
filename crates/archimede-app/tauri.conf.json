@@ -53,6 +53,9 @@
     "active": true,
     "targets": "all",
     "category": "DeveloperTool",
+    "license": "MIT OR Apache-2.0",
+    "homepage": "https://github.com/Silimim/Archimede",
+    "copyright": "© 2026 Simone Baptiste",
     "shortDescription": "Dashboard dei progetti git/GitHub/Docker come microservizi",
     "longDescription": "Archimede riunisce i progetti git dello sviluppatore, li tratta come sistemi a microservizi e cattura, classifica e fa analizzare gli errori delle operazioni.",
     "icon": [
