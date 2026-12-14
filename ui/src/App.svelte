@@ -7,6 +7,7 @@
   import TooltipHost from './lib/glass/TooltipHost.svelte';
   import { applyToDocument, glass } from './lib/glass/runtime.svelte';
   import Shell from './lib/Shell.svelte';
+  import { setLocale } from './lib/i18n';
   import { settings } from './lib/stores/settings.svelte';
 
   let hash = $state(typeof location === 'undefined' ? '' : location.hash);
@@ -15,6 +16,11 @@
     ? () => import('./lib/playground/Playground.svelte')
     : null;
   const playground = $derived(loadPlayground !== null && hash === '#/playground');
+
+  // Lingua dell'interfaccia (i testi si aggiornano da soli, vedi i18n/state.svelte.ts).
+  $effect.pre(() => {
+    setLocale(settings.effectiveLocale);
+  });
 
   // Tema, tier, movimento ed effetto finestra: un solo punto che scrive sul documento.
   $effect(() => {

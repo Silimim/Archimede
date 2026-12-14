@@ -7,29 +7,45 @@
  */
 import { en } from './en';
 import { it, type MessageKey } from './it';
+import { localeState, type Locale } from './state.svelte';
 
 export type { MessageKey } from './it';
-export type Locale = 'it' | 'en';
+export type { Locale } from './state.svelte';
 
 type Params = Record<string, string | number>;
 
 const catalogs: Record<Locale, Partial<Record<MessageKey, string>>> = { it, en };
+const plurals: Record<Locale, Intl.PluralRules> = {
+  it: new Intl.PluralRules('it'),
+  en: new Intl.PluralRules('en'),
+};
 
-let locale: Locale = 'it';
-let plural = new Intl.PluralRules(locale);
-
-/** Lingua corrente. */
+/** Lingua corrente (reattiva: letta dentro un template o un `$derived` lo aggiorna). */
 export function getLocale(): Locale {
-  return locale;
+  return localeState.current;
 }
 
-/** Cambia lingua (le stringhe già renderizzate si aggiornano al prossimo render). */
+/** Cambia lingua: i testi a schermo si aggiornano subito. */
 export function setLocale(next: Locale): void {
-  locale = next;
-  plural = new Intl.PluralRules(next);
+  if (localeState.current !== next) {
+    localeState.current = next;
+  }
   if (typeof document !== 'undefined') {
     document.documentElement.lang = next;
   }
+}
+
+/** Lingua da usare per la preferenza "sistema": italiano se il sistema lo è, sennò inglese. */
+export function systemLocale(languages: readonly string[] = systemLanguages()): Locale {
+  const first = languages[0]?.toLowerCase() ?? 'it';
+  return first.startsWith('it') ? 'it' : 'en';
+}
+
+function systemLanguages(): readonly string[] {
+  if (typeof navigator === 'undefined') {
+    return [];
+  }
+  return navigator.languages?.length ? navigator.languages : [navigator.language];
 }
 
 function interpolate(message: string, params?: Params): string {
@@ -43,7 +59,7 @@ function interpolate(message: string, params?: Params): string {
 
 /** Messaggio tradotto, con eventuali parametri. */
 export function t(key: MessageKey, params?: Params): string {
-  const message = catalogs[locale][key] ?? it[key];
+  const message = catalogs[localeState.current][key] ?? it[key];
   return interpolate(message, params);
 }
 
@@ -52,12 +68,14 @@ export function t(key: MessageKey, params?: Params): string {
  * parametro `{count}`).
  */
 export function tn(base: string, count: number, params?: Params): string {
-  const form = plural.select(count) === 'one' ? 'one' : 'other';
+  const form = plurals[localeState.current].select(count) === 'one' ? 'one' : 'other';
   const key = `${base}_${form}` as MessageKey;
   return t(key, { count, ...params });
 }
 
 /** Elenco leggibile ("a, b e c") nella lingua corrente. */
 export function list(items: string[]): string {
-  return new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(items);
+  return new Intl.ListFormat(localeState.current, { style: 'long', type: 'conjunction' }).format(
+    items,
+  );
 }

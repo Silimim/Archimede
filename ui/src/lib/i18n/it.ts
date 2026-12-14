@@ -245,6 +245,7 @@ export const it = {
   'inspector.projects': 'Progetti',
   'inspector.services': 'Servizi',
   'inspector.lastScan': 'Ultima scansione',
+  'inspector.never': 'mai',
   'inspector.orphans': 'Override orfani',
   'inspector.hint':
     'Seleziona una bolla per i dettagli. Clic o Invio per entrare in un progetto, Esc per risalire.',
@@ -485,6 +486,10 @@ export const it = {
   'settings.theme.dark': 'Scuro',
   'settings.theme.light': 'Chiaro',
   'settings.theme.system': 'Sistema',
+  'settings.language': 'Lingua',
+  'settings.language.it': 'Italiano',
+  'settings.language.en': 'English',
+  'settings.language.system': 'Sistema',
   'settings.quality': 'Qualità effetti',
   'settings.qualityNow': 'In uso: {tier}',
   'settings.probe': 'Misura all’avvio: {p50} ms mediana, {p95} ms al 95° percentile su {n} frame.',

@@ -16,7 +16,9 @@ describe('impostazioni', () => {
     expect(parseSettings('{rotto')).toEqual(DEFAULT_SETTINGS);
     expect(parseSettings('42')).toEqual(DEFAULT_SETTINGS);
     expect(
-      parseSettings(JSON.stringify({ theme: 'viola', quality: 'ultra', windowEffect: 'sì' })),
+      parseSettings(
+        JSON.stringify({ theme: 'viola', language: 'fr', quality: 'ultra', windowEffect: 'sì' }),
+      ),
     ).toEqual(DEFAULT_SETTINGS);
   });
 
@@ -25,9 +27,18 @@ describe('impostazioni', () => {
     expect(DEFAULT_SETTINGS.quality).toBe('auto');
   });
 
+  it('la lingua predefinita è l’italiano', () => {
+    expect(DEFAULT_SETTINGS.language).toBe('it');
+    expect(new Settings(null).effectiveLocale).toBe('it');
+    const s = new Settings(null);
+    s.language = 'en';
+    expect(s.effectiveLocale).toBe('en');
+  });
+
   it('mantiene i valori validi', () => {
     const raw = JSON.stringify({
       theme: 'light',
+      language: 'en',
       quality: 'bilanciato',
       motion: 'reduced',
       windowEffect: false,
@@ -39,6 +50,7 @@ describe('impostazioni', () => {
     });
     expect(parseSettings(raw)).toEqual({
       theme: 'light',
+      language: 'en',
       quality: 'bilanciato',
       motion: 'reduced',
       windowEffect: false,

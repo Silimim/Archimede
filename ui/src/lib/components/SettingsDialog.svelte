@@ -9,7 +9,12 @@
   import { ai } from '../stores/ai.svelte';
   import { clockTime } from '../github';
   import { github } from '../stores/github.svelte';
-  import { settings, type MotionPreference, type ThemePreference } from '../stores/settings.svelte';
+  import {
+    settings,
+    type LanguagePreference,
+    type MotionPreference,
+    type ThemePreference,
+  } from '../stores/settings.svelte';
   import { ui } from '../stores/ui.svelte';
   import { workspace } from '../stores/workspace.svelte';
 
@@ -38,6 +43,7 @@
 
   const QUALITIES: Quality[] = ['auto', ...TIERS];
   const THEMES: ThemePreference[] = ['dark', 'light', 'system'];
+  const LANGUAGES: LanguagePreference[] = ['it', 'en', 'system'];
   const MOTIONS: MotionPreference[] = ['auto', 'full', 'reduced'];
 
   const models = $derived(ai.health?.models ?? null);
@@ -113,6 +119,26 @@
                 onchange={() => settings.update({ theme })}
               />
               <span>{t(`settings.theme.${theme}` as MessageKey)}</span>
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>{t('settings.language')}</legend>
+        <div class="seg">
+          {#each LANGUAGES as language (language)}
+            <label>
+              <input
+                type="radio"
+                name="language"
+                value={language}
+                checked={settings.language === language}
+                onchange={() => settings.update({ language })}
+              />
+              <span lang={language === 'system' ? undefined : language}>
+                {t(`settings.language.${language}` as MessageKey)}
+              </span>
             </label>
           {/each}
         </div>
