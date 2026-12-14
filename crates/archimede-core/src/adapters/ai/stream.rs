@@ -495,9 +495,40 @@ mod tests {
 
     const PLAN: &str = include_str!("../../../tests/fixtures/ai/analisi-plan.ndjson");
     const BAD_MODEL: &str = include_str!("../../../tests/fixtures/ai/modello-inesistente.ndjson");
+    const DOCKER: &str = include_str!("../../../tests/fixtures/ai/analisi-build-docker.ndjson");
 
     fn cwd() -> &'static Path {
         Path::new("C:\\Users\\utente\\AppData\\Local\\Temp\\agyprobe\\ws")
+    }
+
+    #[test]
+    fn real_docker_build_analysis_is_parsed() {
+        let mut collector = StreamCollector::default();
+        let cwd = Path::new("C:\\Users\\utente\\AppData\\Local\\Temp");
+        let lines: Vec<String> = DOCKER
+            .lines()
+            .flat_map(|l| collector.feed(l, cwd))
+            .map(|(_, text)| text)
+            .collect();
+        // I due comandi tentati dall'agente sono negati dalla regola command(*).
+        assert_eq!(collector.denied.len(), 2, "{:?}", collector.denied);
+        assert!(
+            collector
+                .denied
+                .iter()
+                .all(|d| d.starts_with("run_command"))
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("read_file") && l.contains("build.sh"))
+        );
+        let result = collector.result.expect("risultato");
+        assert!(result.succeeded());
+        let diagnosis = result.diagnosis().expect("output strutturato");
+        assert_eq!(diagnosis.confidence, super::super::Confidence::Alta);
+        assert!(diagnosis.root_cause.contains("config/version.txt"));
+        assert!(diagnosis.files.iter().any(|f| f.starts_with("build.sh")));
     }
 
     #[test]

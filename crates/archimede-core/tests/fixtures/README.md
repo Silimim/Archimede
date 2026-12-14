@@ -17,7 +17,8 @@ almeno un log di esempio; un errore nuovo visto in uso diventa una nuova fixture
 - `ai/` — output reale di `agy` 1.5.x in modalità headless (Fase 5): `analisi-plan.ndjson`
   è uno stream `--output-format stream-json` di un'analisi in `--mode plan` con
   `--json-schema` e una regola deny su `write_file(*)` (la scrittura negata del piano è
-  reale); `modello-inesistente.ndjson` è il risultato con `--model` sconosciuto;
+  reale); `analisi-build-docker.ndjson` è l'analisi reale di una build Docker rotta di
+  proposito (`tests/ai_real.rs`), con due comandi dell'agente negati; `modello-inesistente.ndjson` è il risultato con `--model` sconosciuto;
   `non-autenticato.stderr.txt` è lo stderr di agy senza accesso (URL anonimizzato). Il nome
   utente nei percorsi è sostituito da `utente`. `fake-agy.mjs` è l'`agy` finto dei test
   d'integrazione (`tests/ai_engine.rs`): risponde a `--version`, `login --status`, `models`

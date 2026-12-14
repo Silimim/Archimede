@@ -250,24 +250,9 @@ async fn analysis_gives_a_diagnosis_and_leaves_the_repo_untouched() {
         session.conversation_id.as_deref(),
         Some("ab38ec46-846f-4be9-a31f-84ca168495ed")
     );
-    // Nessuna modifica al repository; la cattura reale contiene una scrittura negata (il
-    // piano che agy prova a salvare nella sua cartella), riportata come avviso.
-    assert!(
-        !session
-            .warnings
-            .iter()
-            .any(|w| w.contains("modificato durante l'analisi")),
-        "{:?}",
-        session.warnings
-    );
-    assert!(
-        session
-            .warnings
-            .iter()
-            .any(|w| w.starts_with("Azione negata all'agente: write_file")),
-        "{:?}",
-        session.warnings
-    );
+    // Nessuna modifica al repository. La cattura reale contiene solo la scrittura negata
+    // del piano interno di agy (nella sua cartella): non diventa un avviso.
+    assert!(session.warnings.is_empty(), "{:?}", session.warnings);
     assert!(session.fix.is_none());
     assert_eq!(git(&fx.repo(1), &["status", "--porcelain"]), before);
 
@@ -315,6 +300,36 @@ async fn analysis_reports_changes_made_by_the_agent() {
         "{:?}",
         session.warnings
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_stalled_on_a_permission_is_resumed_once() {
+    let fx = Fixture::new(1, 600);
+    let failed = fx.failed_pull(&[1]).await;
+    fx.use_agy("stall", &[]);
+    let session = fx.analyze(&failed, "svc1").await;
+    assert_eq!(session.status, AiSessionStatus::Succeeded, "{session:?}");
+    assert!(session.diagnosis.is_some(), "{session:?}");
+    let runs = fx.agy_runs();
+    assert_eq!(runs.len(), 2, "sessione + una sola ripresa");
+    let (args, _) = &runs[1];
+    assert_eq!(
+        value_of(args, "--conversation"),
+        Some("ab38ec46-846f-4be9-a31f-84ca168495ed")
+    );
+    assert_eq!(value_of(args, "--mode"), Some("plan"));
+    assert!(session.warnings.iter().any(|w| w.contains("read_file")));
+    // Lo stream grezzo di entrambe le esecuzioni resta nella cartella del job.
+    let raw = std::fs::read_to_string(
+        fx.dir
+            .path()
+            .join("runs")
+            .join(&session.id)
+            .join("ai")
+            .join("agy-stream.ndjson"),
+    )
+    .unwrap();
+    assert_eq!(raw.matches("\"event\":\"result\"").count(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -394,7 +409,9 @@ async fn fix_with_stash_then_discard_leaves_no_residue() {
     let (args, _) = fx.agy_runs().pop().unwrap();
     assert_eq!(value_of(&args, "--mode"), Some("accept-edits"));
     let settings = value_of(&args, "--settings").unwrap();
-    assert!(settings.contains("command(regex:git"), "{settings}");
+    // Modifiche solo nel repository; nessun comando (git compreso) senza l'opzione avanzata.
+    assert!(settings.contains("\"command(*)\""), "{settings}");
+    assert!(settings.contains("write_file("), "{settings}");
 
     let diff = fx.engine.ai_diff(&session.id).await.unwrap();
     assert!(diff.contains("-rotto("), "{diff}");

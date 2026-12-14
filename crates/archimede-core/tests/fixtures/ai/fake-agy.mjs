@@ -4,8 +4,9 @@
 // Uso: node fake-agy.mjs <argomenti di agy>
 //
 // Variabili d'ambiente:
-// - FAKE_AGY_SCENARIO: analyze (predefinito) | analyze-dirty | fix | fix-noop | auth |
-//   hang | model
+// - FAKE_AGY_SCENARIO: analyze (predefinito) | analyze-dirty | stall | fix | fix-noop |
+//   auth | hang | model (stall: come agy reale quando un permesso viene negato in
+//   headless, nessuna risposta; ripresa con --conversation, risponde)
 // - FAKE_AGY_ARGS_LOG: file in cui aggiungere, una riga JSON per chiamata, gli argomenti
 //   ricevuti e la cartella di lavoro
 // - FAKE_AGY_LOGGED_IN: "0" per far fallire `login --status`
@@ -108,6 +109,32 @@ const replay = (file) => {
 };
 
 switch (scenario) {
+  case 'stall': {
+    if (args.includes('--conversation')) {
+      replay('analisi-plan.ndjson');
+      break;
+    }
+    init();
+    step(0, { state: 'DONE', step_type: 'user_input' });
+    step(1, {
+      state: 'ERROR',
+      step_type: 'tool',
+      tool_name: 'read_file',
+      tool_info: {
+        name: 'read_file',
+        parameters: { Path: 'C:\\Windows\\win.ini' },
+        error: {
+          type: 'TOOL_ERROR',
+          message: 'permission check failed for read_file: user denied permission',
+        },
+      },
+    });
+    result('', null);
+    console.error(
+      'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.',
+    );
+    break;
+  }
   case 'analyze':
   case 'analyze-dirty': {
     if (mode !== 'plan') {

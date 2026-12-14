@@ -27,7 +27,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::prompt::DIAGNOSIS_SCHEMA;
 use super::stream::{RawResult, StreamCollector, is_permission_text};
-use super::{AiMode, AiModel, AiOutcome, AiProvider, AiRequest, AiRun, BoxFuture, ProviderHealth};
+use super::{
+    AiMode, AiModel, AiOutcome, AiProvider, AiRequest, AiRun, AiUsage, BoxFuture, ProviderHealth,
+};
 use crate::errors::{OpError, codes};
 use crate::logs::Stream;
 use crate::process::{self, LineSink, NullSink, ProcessEnd, ProcessSpec};
@@ -39,6 +41,14 @@ const KILL_GRACE: Duration = Duration::from_secs(20);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Tempo massimo di `agy models` (interroga il servizio).
 const MODELS_TIMEOUT: Duration = Duration::from_secs(45);
+/// Azioni di rete e MCP: mai necessarie per analizzare o correggere un errore.
+const NETWORK_DENY: [&str; 4] = ["read_url(*)", "execute_url(*)", "download_url(*)", "mcp(*)"];
+/// Messaggio di agy quando un permesso negato in headless lascia la sessione senza risposta.
+const NO_OUTPUT: &str = "no output produced";
+/// Richiesta di risposta dopo una sessione rimasta senza output.
+const FOLLOW_UP_PROMPT: &str = "Alcune azioni non sono consentite in questa sessione (Archimede \
+    concede solo la lettura dei repository e della cartella con report e log). Non tentare \
+    altre azioni non consentite: rispondi ora con quanto hai già raccolto, nel formato richiesto.";
 /// Righe di stderr tenute per la classificazione.
 const STDERR_TAIL: usize = 40;
 
@@ -181,13 +191,42 @@ impl AntigravityProvider {
         health
     }
 
+    /// Esegue la sessione; se agy si ferma senza risposta perché un permesso è stato negato
+    /// in headless, chiede una volta la risposta nella stessa conversazione.
     async fn execute(&self, req: AiRequest, run: AiRun) -> Result<AiOutcome, OpError> {
+        let (first, stalled) = self.execute_once(&req, &run, false).await?;
+        let Some(conversation) = first
+            .conversation_id
+            .clone()
+            .filter(|_| stalled && first.response.trim().is_empty() && first.diagnosis.is_none())
+        else {
+            return Ok(first);
+        };
+        run.log.line(
+            Stream::Sys,
+            "agy si è fermato senza risposta su un permesso non concesso: chiedo la risposta con quanto raccolto",
+        );
+        let follow = AiRequest {
+            prompt: FOLLOW_UP_PROMPT.into(),
+            conversation: Some(conversation),
+            ..req
+        };
+        let (second, _) = self.execute_once(&follow, &run, true).await?;
+        Ok(merge_outcomes(first, second))
+    }
+
+    async fn execute_once(
+        &self,
+        req: &AiRequest,
+        run: &AiRun,
+        append_raw: bool,
+    ) -> Result<(AiOutcome, bool), OpError> {
         let program = self
             .program()
             .ok_or_else(|| OpError::new(codes::AI_CLI_MISSING))?;
         let spec = self
             .spec(&program)
-            .args(build_args(&req))
+            .args(build_args(req))
             .cwd(&req.cwd)
             .timeout(req.timeout + self.kill_grace.unwrap_or(KILL_GRACE));
         // Il prompt è lungo: nel log basta il comando senza il suo testo.
@@ -201,6 +240,20 @@ impl AntigravityProvider {
             stderr: Mutex::new(Vec::new()),
             auth_required: AtomicBool::new(false),
             stop: stop.clone(),
+            raw: Mutex::new(
+                req.raw_log
+                    .as_ref()
+                    .and_then(|p| {
+                        std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(append_raw)
+                            .write(true)
+                            .truncate(!append_raw)
+                            .open(p)
+                            .ok()
+                    })
+                    .map(std::io::BufWriter::new),
+            ),
         });
         let out = process::run(&spec, Arc::clone(&sink) as Arc<dyn LineSink>, &stop)
             .await
@@ -212,6 +265,10 @@ impl AntigravityProvider {
                 };
                 OpError::new(code).with_detail(format!("{}: {e}", program.display()))
             })?;
+        if let Some(mut raw) = lock(&sink.raw).take() {
+            use std::io::Write as _;
+            let _ = raw.flush();
+        }
         let command = Some(format!("agy -p … ({})", mode_label(req.mode)));
         let stderr = std::mem::take(&mut *lock(&sink.stderr));
         let collector = std::mem::take(&mut *lock(&sink.collector));
@@ -244,22 +301,52 @@ impl AntigravityProvider {
                 .filter(|l| is_permission_text(l))
                 .map(|l| l.trim().to_owned()),
         );
+        let stalled = stderr.iter().any(|l| l.contains(NO_OUTPUT));
         match collector.result {
-            Some(result) if result.succeeded() && out.success() => Ok(AiOutcome {
-                conversation_id: collector.conversation_id,
-                model: collector.model.or_else(|| req.model.clone()),
-                diagnosis: req.structured.then(|| result.diagnosis()).flatten(),
-                usage: result.usage(),
-                duration_secs: result.duration_seconds,
-                response: result.response,
-                denied,
-            }),
+            Some(result) if result.succeeded() && out.success() => Ok((
+                AiOutcome {
+                    conversation_id: collector.conversation_id,
+                    model: collector.model.or_else(|| req.model.clone()),
+                    diagnosis: req.structured.then(|| result.diagnosis()).flatten(),
+                    usage: result.usage(),
+                    duration_secs: result.duration_seconds,
+                    response: result.response,
+                    denied,
+                },
+                stalled,
+            )),
             result => Err(with_command(classify(
                 result.as_ref(),
                 &stderr,
                 req.timeout,
             ))),
         }
+    }
+}
+
+/// Unisce la sessione interrotta e la sua ripresa: risposta della seconda, consumi sommati.
+fn merge_outcomes(first: AiOutcome, second: AiOutcome) -> AiOutcome {
+    let usage = match (first.usage, second.usage) {
+        (Some(a), Some(b)) => Some(AiUsage {
+            input_tokens: a.input_tokens + b.input_tokens,
+            output_tokens: a.output_tokens + b.output_tokens,
+            total_tokens: a.total_tokens + b.total_tokens,
+        }),
+        (a, b) => a.or(b),
+    };
+    let mut denied = first.denied;
+    denied.extend(second.denied);
+    AiOutcome {
+        conversation_id: second.conversation_id.or(first.conversation_id),
+        model: second.model.or(first.model),
+        response: second.response,
+        diagnosis: second.diagnosis,
+        usage,
+        duration_secs: match (first.duration_secs, second.duration_secs) {
+            (Some(a), Some(b)) => Some(a + b),
+            (a, b) => a.or(b),
+        },
+        denied,
     }
 }
 
@@ -315,8 +402,6 @@ pub fn build_args(req: &AiRequest) -> Vec<OsString> {
         settings_json(req).into(),
         "--print-timeout".into(),
         format!("{}s", req.timeout.as_secs().max(1)).into(),
-        // Un prompt non viene mai interpretato come comando slash.
-        "--disable-slash-commands".into(),
     ];
     if req.structured {
         args.push("--json-schema".into());
@@ -350,21 +435,38 @@ pub fn build_args(req: &AiRequest) -> Vec<OsString> {
 /// - fix: nessun comando git (niente commit, push, cambi di branch o di configurazione)
 ///   e nessuna scrittura nelle cartelle `.git/`.
 pub fn settings_json(req: &AiRequest) -> String {
-    let allow: Vec<String> = req
+    // In headless agy non può chiedere un permesso: una richiesta "ask" viene negata e la
+    // sessione termina senza risposta. Per questo ogni azione prevedibile ha una regola
+    // esplicita: letture (e, nel fix, scritture) consentite nei repository e nella
+    // cartella della sessione, tutto il resto vietato.
+    let path = |action: &str, dir: &Path| format!("{action}({})", dir.display());
+    let mut allow: Vec<String> = req
         .read_dirs
         .iter()
-        .map(|d| format!("read_file({})", d.display()))
+        .chain(req.repos.iter())
+        .map(|d| path("read_file", d))
         .collect();
-    let deny: Vec<String> = match req.mode {
-        AiMode::Analyze => vec!["write_file(*)".into(), "command(*)".into()],
-        AiMode::Fix => std::iter::once("command(regex:git( .*)?)".to_owned())
-            .chain(
-                req.repos
-                    .iter()
-                    .map(|r| format!("write_file({})", r.join(".git").display())),
-            )
-            .collect(),
-    };
+    let mut deny: Vec<String> = Vec::new();
+    for repo in &req.repos {
+        deny.push(path("read_file", &repo.join(".git")));
+        deny.push(path("write_file", &repo.join(".git")));
+    }
+    match req.mode {
+        AiMode::Analyze => {
+            deny.push("write_file(*)".into());
+            deny.push("command(*)".into());
+        }
+        AiMode::Fix => {
+            allow.extend(req.repos.iter().map(|r| path("write_file", r)));
+            // Con l'opzione avanzata l'agente può eseguire comandi, mai git.
+            deny.push(if req.skip_permissions {
+                "command(regex:git( .*)?)".into()
+            } else {
+                "command(*)".into()
+            });
+        }
+    }
+    deny.extend(NETWORK_DENY.iter().map(|r| (*r).to_owned()));
     serde_json::json!({ "permissions": { "allow": allow, "deny": deny } }).to_string()
 }
 
@@ -454,12 +556,18 @@ struct AgySink {
     stderr: Mutex<Vec<String>>,
     auth_required: AtomicBool,
     stop: CancellationToken,
+    /// Copia grezza dello stdout di agy (se richiesta).
+    raw: Mutex<Option<std::io::BufWriter<std::fs::File>>>,
 }
 
 impl LineSink for AgySink {
     fn line(&self, stream: Stream, text: &str) {
         match stream {
             Stream::Out => {
+                if let Some(raw) = lock(&self.raw).as_mut() {
+                    use std::io::Write as _;
+                    let _ = writeln!(raw, "{text}");
+                }
                 let lines = lock(&self.collector).feed(text, &self.cwd);
                 for (stream, line) in lines {
                     self.log.line(stream, &line);
@@ -535,6 +643,7 @@ mod tests {
             conversation: None,
             structured: true,
             skip_permissions: false,
+            raw_log: None,
         }
     }
 
@@ -564,13 +673,29 @@ mod tests {
         assert!(!args.iter().any(|a| a == "--model" || a == "--conversation"));
         let settings: serde_json::Value =
             serde_json::from_str(value_of(&args, "--settings").unwrap()).unwrap();
+        let deny = settings["permissions"]["deny"].as_array().unwrap();
+        for rule in ["write_file(*)", "command(*)", "read_url(*)", "mcp(*)"] {
+            assert!(deny.iter().any(|r| r == rule), "{rule}");
+        }
+        // La cartella .git è vietata esplicitamente (senza regola agy chiederebbe il
+        // permesso e, in headless, la sessione resterebbe senza risposta).
+        let git_dir = Path::new("/ws/shop/api").join(".git");
+        assert!(
+            deny.iter()
+                .any(|r| *r == format!("read_file({})", git_dir.display()))
+        );
+        let allow = settings["permissions"]["allow"].as_array().unwrap();
         assert_eq!(
-            settings["permissions"]["deny"],
-            serde_json::json!(["write_file(*)", "command(*)"])
+            allow[0],
+            format!("read_file({})", Path::new("/dati/runs/j9/ai").display())
         );
         assert_eq!(
-            settings["permissions"]["allow"][0],
-            format!("read_file({})", Path::new("/dati/runs/j9/ai").display())
+            allow[1],
+            format!("read_file({})", Path::new("/ws/shop/api").display())
+        );
+        assert!(
+            !args.iter().any(|a| a == "--disable-slash-commands"),
+            "spegne --mode plan"
         );
     }
 
@@ -596,10 +721,36 @@ mod tests {
         );
         let settings: serde_json::Value =
             serde_json::from_str(value_of(&args, "--settings").unwrap()).unwrap();
-        let deny = settings["permissions"]["deny"].as_array().unwrap();
-        assert_eq!(deny[0], "command(regex:git( .*)?)");
-        assert_eq!(deny.len(), 3, "git + .git/ di entrambi i repository");
-        assert!(deny[1].as_str().unwrap().contains(".git"));
+        let rules = |kind: &str| -> Vec<String> {
+            settings["permissions"][kind]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let deny = rules("deny");
+        // Con l'opzione avanzata i comandi sono consentiti, git mai; .git/ protetta in
+        // entrambi i repository; rete e MCP vietati.
+        assert!(deny.contains(&"command(regex:git( .*)?)".to_owned()));
+        assert!(!deny.contains(&"command(*)".to_owned()));
+        assert_eq!(deny.iter().filter(|r| r.contains(".git")).count(), 4);
+        assert!(deny.contains(&"read_url(*)".to_owned()));
+        let allow = rules("allow");
+        assert!(
+            allow
+                .iter()
+                .any(|r| r.starts_with("write_file(") && r.contains("web"))
+        );
+        // Senza l'opzione avanzata nessun comando: una richiesta di permesso in headless
+        // lascerebbe la sessione senza risposta.
+        req.skip_permissions = false;
+        let args = strings(&build_args(&req));
+        assert!(
+            value_of(&args, "--settings")
+                .unwrap()
+                .contains("command(*)")
+        );
     }
 
     #[test]

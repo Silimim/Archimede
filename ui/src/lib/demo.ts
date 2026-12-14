@@ -212,7 +212,7 @@ export function demoAiSessions(): AiSession[] {
     path: 'C:\\Projects\\shop\\api',
     project: 'shop',
   };
-  const now = Date.now() / 1000;
+  const now = Date.now();
   return [
     {
       id: 'demo-ai-fix',
@@ -261,8 +261,8 @@ export function demoAiSessions(): AiSession[] {
         files: [{ path: 'Dockerfile', additions: 1, deletions: 1 }],
         state: 'proposed',
       },
-      createdAt: now - 95,
-      finishedAt: now - 48,
+      createdAt: now - 95_000,
+      finishedAt: now - 48_000,
     },
   ];
 }

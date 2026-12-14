@@ -534,9 +534,9 @@ reali in una cartella temporanea isolata.
 | `--settings <json>` | regole di permesso della sessione | JSON inline validato: una chiave sconosciuta fa uscire con codice 1 |
 | `--print-timeout <durata>` | timeout della sessione (es. `600s`) | durata Go: un numero senza unità è rifiutato |
 | `--model <id>` | modello scelto nelle impostazioni | id da `agy models`; un id sconosciuto esce con codice 1 e `status: "ERROR"` |
-| `--conversation <id>` | iterazione del fix | riprende la conversazione salvata (più sicuro di `--continue`, che prende l'ultima qualsiasi) |
+| `--conversation <id>` | iterazione del fix; ripresa di una sessione rimasta senza risposta | funziona con `-p` (verificato): riprende la conversazione salvata, più sicuro di `--continue` che prende l'ultima qualsiasi |
 | `--add-dir <dir>` | cartella con report e log; altri repository nell'analisi di progetto | ripetibile |
-| `--disable-slash-commands` | il prompt non è mai interpretato come comando `/` | |
+| `--disable-slash-commands` | **non usato** | spegne `--mode plan` («--mode plan has no effect while slash command expansion is disabled»): la modalità piano è un comando `/plan` espanso. Il prompt di Archimede non inizia mai con `/` |
 | `--dangerously-skip-permissions` | solo con l'opzione avanzata (§9.4) | le regole *deny* restano valide anche così |
 
 Sottocomandi usati per lo stato (§6.4): `agy --version`; `agy login --status` (codice 0 con
@@ -572,7 +572,28 @@ valgono in ogni modalità. Prova reale in `--mode plan` con
 `{"permissions":{"deny":["write_file(*)","command(regex:git( .*)?)"]}}`: lettura riuscita,
 scrittura negata (nessun file creato), risultato `SUCCESS` con `structured_output`. In plan mode
 agy prova anche a salvare il proprio piano nella sua cartella (`~/.gemini/antigravity-cli/brain`):
-la scrittura viene negata e Archimede la riporta come avviso, senza effetti sull'analisi.
+la scrittura viene negata, senza effetti sull'analisi (Archimede non la mostra come avviso).
+
+**Permessi in headless: nessuna richiesta deve restare aperta.** Un'azione senza regola (né
+*allow* né *deny*) è una richiesta *ask*: in headless viene negata in automatico e **la
+sessione termina con `status: "SUCCESS"` ma senza risposta**, con su stderr «jetski: no output
+produced — a tool required the "read_file" permission that headless mode cannot prompt for».
+Verificato con una lettura fuori dalle cartelle consentite e con una lettura in `.git/` (che agy
+tratta come *ask* anche dentro un percorso consentito). Una regola *deny* esplicita invece nega
+l'azione e l'agente prosegue. Per questo Archimede passa regole complete: *allow* `read_file` sui
+repository e sulla cartella della sessione (nel fix anche `write_file` sui repository); *deny*
+`read_file`/`write_file` su ogni `.git`, `command(*)` (nel fix con l'opzione avanzata solo i
+comandi git), `write_file(*)` nell'analisi, `read_url(*)`, `execute_url(*)`, `download_url(*)`,
+`mcp(*)`. Se agy si ferma comunque senza risposta (lettura fuori dai repository), Archimede
+riprende **una volta** la stessa conversazione chiedendo di rispondere con quanto raccolto
+(verificato: la ripresa risponde). Lo stream grezzo di ogni sessione è salvato in
+`<runs>/<jobId>/ai/agy-stream.ndjson` per diagnosticare casi inattesi.
+
+**Prova reale** (`tests/ai_real.rs`, solo con `ARCHIMEDE_REAL_AGY=1`): repository temporaneo con
+una build Docker rotta di proposito (lo script cerca `config/versione.txt`, il file è
+`config/version.txt`); dal job fallito, un'analisi: diagnosi strutturata corretta (riga 3 di
+`build.sh`, confidenza alta) in ~70 s e ~45k token, repository invariato, due comandi tentati
+dall'agente negati. Lo stream è la fixture `analisi-build-docker.ndjson`.
 
 ### 9.2 Flusso
 

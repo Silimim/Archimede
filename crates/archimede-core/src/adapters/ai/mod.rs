@@ -84,6 +84,8 @@ pub struct AiRequest {
     pub structured: bool,
     /// Auto-approvazione dei tool (opzione avanzata).
     pub skip_permissions: bool,
+    /// File in cui salvare lo stream grezzo del provider (diagnosi di casi inattesi).
+    pub raw_log: Option<PathBuf>,
 }
 
 /// Confidenza della diagnosi.

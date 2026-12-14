@@ -151,7 +151,7 @@
 
   function seconds(s: AiSession): string {
     if (s.createdAt === null || s.finishedAt === null) return '';
-    return formatDuration((s.finishedAt - s.createdAt) * 1000);
+    return formatDuration(s.finishedAt - s.createdAt);
   }
 </script>
 

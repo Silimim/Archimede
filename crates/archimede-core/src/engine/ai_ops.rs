@@ -401,16 +401,57 @@ fn apply_outcome(session: &mut AiSession, outcome: &AiOutcome) {
     session.diagnosis.clone_from(&outcome.diagnosis);
     session.response = Some(outcome.response.clone()).filter(|r| !r.trim().is_empty());
     session.usage = outcome.usage;
-    for denied in &outcome.denied {
-        session
-            .warnings
-            .push(format!("Azione negata all'agente: {denied}"));
+    if let Some(warning) = denied_summary(&outcome.denied) {
+        session.warnings.push(warning);
     }
     if outcome.diagnosis.is_none() {
         session
             .warnings
             .push("Risultato strutturato non disponibile: leggi la risposta completa".into());
     }
+}
+
+/// Un solo avviso per le azioni negate all'agente (il dettaglio è nel log dello step),
+/// senza le scritture del piano interno di agy nella sua cartella (`.gemini/…/brain`),
+/// sempre negate in modalità piano e irrilevanti per l'utente.
+fn denied_summary(denied: &[String]) -> Option<String> {
+    let mut tools: Vec<(String, usize)> = Vec::new();
+    for entry in denied {
+        let lower = entry.to_ascii_lowercase().replace('\\', "/");
+        if lower.contains(".gemini/") && lower.contains("/brain/") {
+            continue;
+        }
+        let tool = entry
+            .split(|c: char| c.is_whitespace() || c == ':')
+            .next()
+            .unwrap_or("azione")
+            .to_owned();
+        match tools.iter_mut().find(|(t, _)| *t == tool) {
+            Some((_, n)) => *n += 1,
+            None => tools.push((tool, 1)),
+        }
+    }
+    let total: usize = tools.iter().map(|(_, n)| n).sum();
+    if total == 0 {
+        return None;
+    }
+    let list = tools
+        .iter()
+        .map(|(t, n)| {
+            if *n > 1 {
+                format!("{t} ×{n}")
+            } else {
+                t.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "L'agente ha tentato {total} {} non consentit{} da Archimede ({list}): negat{}, dettagli nel log",
+        if total == 1 { "azione" } else { "azioni" },
+        if total == 1 { "a" } else { "e" },
+        if total == 1 { "a" } else { "e" },
+    ))
 }
 
 fn fail_session(session: &mut AiSession, err: &OpError) {
@@ -445,6 +486,7 @@ async fn analyze(
         mode: AiMode::Analyze,
         cwd: working_dir(&repos),
         repos: repos.clone(),
+        raw_log: Some(dir.join("agy-stream.ndjson")),
         read_dirs: vec![dir],
         prompt,
         model: spec.options.model.clone(),
@@ -717,6 +759,7 @@ async fn fix(ctx: &StepContext, job_id: &str, spec: &AiJobSpec) -> Result<Option
         mode: AiMode::Fix,
         cwd: repo.clone(),
         repos: vec![repo.clone()],
+        raw_log: Some(dir.join("agy-stream.ndjson")),
         read_dirs: vec![dir],
         prompt,
         model: spec.options.model.clone(),
@@ -971,6 +1014,22 @@ async fn discard(ctx: &StepContext, session_id: &str) -> Result<Option<String>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn denied_actions_become_one_warning() {
+        let denied = vec![
+            "run_command git log -n 5: permission check failed".to_owned(),
+            "run_command Get-ChildItem: permission check failed".to_owned(),
+            "read_file .git\\logs\\HEAD: user denied".to_owned(),
+            "write_file C:\\Users\\u\\.gemini\\antigravity-cli\\brain\\x\\plan.md: denied"
+                .to_owned(),
+        ];
+        assert_eq!(
+            denied_summary(&denied).unwrap(),
+            "L'agente ha tentato 3 azioni non consentite da Archimede (run_command ×2, read_file): negate, dettagli nel log"
+        );
+        assert_eq!(denied_summary(&denied[3..]), None);
+    }
 
     #[test]
     fn working_dir_is_the_common_ancestor() {
