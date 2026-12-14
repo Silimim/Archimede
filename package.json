@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "tauri dev",
     "dev:ui": "vite ui",
-    "build": "tauri build",
+    "build": "node scripts/build.mjs",
     "build:ui": "vite build ui",
     "tauri": "tauri",
     "bindings": "cargo test -p archimede-app --lib export_bindings_to_ui",
