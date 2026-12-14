@@ -341,13 +341,32 @@ fn tool_target(params: &Value, cwd: &Path) -> Option<String> {
         .iter()
         .find_map(|k| map.get(*k).and_then(Value::as_str))
         .or_else(|| map.values().find_map(Value::as_str))?;
-    let path = Path::new(value);
-    let shown = path
-        .strip_prefix(cwd)
-        .ok()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map_or_else(|| value.to_owned(), |p| p.display().to_string());
+    let shown = strip_dir_prefix(value, &cwd.to_string_lossy())
+        .map_or_else(|| value.to_owned(), str::to_owned);
     Some(shorten(&shown))
+}
+
+/// `value` relativo a `dir`, se ne fa parte. Confronto testuale e indipendente dall'OS:
+/// `\` e `/` si equivalgono e i percorsi in stile Windows (`C:\…`) si confrontano senza
+/// distinguere le maiuscole, così lo stream di un `agy` su Windows si legge anche altrove.
+fn strip_dir_prefix<'a>(value: &'a str, dir: &str) -> Option<&'a str> {
+    let dir = dir.trim_end_matches(['/', '\\']);
+    if dir.is_empty() || value.len() <= dir.len() || !value.is_char_boundary(dir.len()) {
+        return None;
+    }
+    let (head, rest) = value.split_at(dir.len());
+    let windows = dir.as_bytes().get(1) == Some(&b':');
+    let same = head.chars().zip(dir.chars()).all(|(a, b)| {
+        let (a, b) = if a == '\\' { ('/', b) } else { (a, b) };
+        let b = if b == '\\' { '/' } else { b };
+        if windows {
+            a.eq_ignore_ascii_case(&b)
+        } else {
+            a == b
+        }
+    });
+    let rest = rest.strip_prefix(['/', '\\'])?;
+    (same && !rest.is_empty()).then_some(rest)
 }
 
 fn shorten(text: &str) -> String {
@@ -529,6 +548,21 @@ mod tests {
         assert_eq!(diagnosis.confidence, super::super::Confidence::Alta);
         assert!(diagnosis.root_cause.contains("config/version.txt"));
         assert!(diagnosis.files.iter().any(|f| f.starts_with("build.sh")));
+    }
+
+    #[test]
+    fn paths_are_relative_to_the_working_dir_on_every_os() {
+        assert_eq!(
+            strip_dir_prefix(r"C:\Ws\src\a.rs", r"c:\ws"),
+            Some(r"src\a.rs")
+        );
+        assert_eq!(
+            strip_dir_prefix("/home/u/ws/src/a.rs", "/home/u/ws/"),
+            Some("src/a.rs")
+        );
+        assert_eq!(strip_dir_prefix("/home/u/wsx/a.rs", "/home/u/ws"), None);
+        assert_eq!(strip_dir_prefix("/home/U/ws/a.rs", "/home/u/ws"), None);
+        assert_eq!(strip_dir_prefix("/home/u/ws", "/home/u/ws"), None);
     }
 
     #[test]
