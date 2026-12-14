@@ -307,6 +307,12 @@ impl GithubApi {
             .await
             .map_err(|e| network_error(&e))?;
         let status = response.status();
+        // Solo il percorso: la query degli URL firmati (log) non va nei log.
+        tracing::debug!(
+            path = uri.split('?').next().unwrap_or_default(),
+            status = status.as_u16(),
+            "richiesta GitHub"
+        );
         let headers = response.headers().clone();
         self.read_rate(&headers);
         let body = response
