@@ -8,6 +8,7 @@ import type { Tree } from '../workspace';
 import {
   actionsFor,
   descendantServices,
+  DOCKER_DIALOG,
   GIT_DIALOG,
   IMMEDIATE,
   type ActionContext,
@@ -27,10 +28,12 @@ function menu(
   tools: Partial<Record<ToolId, ToolHealth>> = {},
   from: Tree = tree,
   jobs?: ActionContext['jobs'],
+  buildxMissing = false,
 ) {
   const entries = actionsFor(ref(id, from), {
     tree: from,
     tool: (tool) => tools[tool] ?? 'ok',
+    buildxMissing,
     ...(jobs ? { jobs } : {}),
   });
   return new Map(entries.map((e) => [e.id, e]));
@@ -51,13 +54,19 @@ describe('menu contestuale (§6.2)', () => {
     expect(service.has('openGithub')).toBe(true);
   });
 
-  it('Docker e AI restano disabilitati con un motivo, git è attivo', () => {
+  it('git e Docker sono attivi, l’AI resta disabilitata con un motivo', () => {
     const service = menu('demo:/shop/api');
-    for (const id of ['dockerBuild', 'dockerPush', 'dockerBuildPush', 'analyze'] as ActionId[]) {
-      const entry = service.get(id);
-      expect(entry?.enabled, id).toBe(false);
-      expect(entry?.reason).toBeTruthy();
+    const ai = service.get('analyze');
+    expect(ai?.enabled).toBe(false);
+    expect(ai?.reason).toBeTruthy();
+    for (const id of ['dockerBuild', 'dockerPush', 'dockerBuildPush'] as ActionId[]) {
+      expect(service.get(id)?.enabled, id).toBe(true);
+      expect(DOCKER_DIALOG.has(id)).toBe(true);
+      expect(IMMEDIATE.has(id)).toBe(false);
     }
+    expect(service.get('dockerConfig')?.enabled).toBe(true);
+    expect(menu('demo:/shop').get('dockerConfig')?.label).toBe(t('action.dockerConfig'));
+    expect(menu('group:1').has('dockerConfig')).toBe(false);
     for (const id of ['pull', 'switchBranch'] as ActionId[]) {
       expect(service.get(id)?.enabled, id).toBe(true);
       expect(GIT_DIALOG.has(id)).toBe(true);
@@ -99,6 +108,11 @@ describe('menu contestuale (§6.2)', () => {
     expect(menu('demo:/shop', { docker: 'missing' }).get('dockerPush')?.reason).toBe(
       t('reason.dockerMissing'),
     );
+    // Senza buildx niente build, ma il push delle immagini già costruite resta possibile.
+    const noBuildx = menu('demo:/shop', {}, tree, undefined, true);
+    expect(noBuildx.get('dockerBuild')?.reason).toBe(t('reason.buildxMissing'));
+    expect(noBuildx.get('dockerBuildPush')?.enabled).toBe(false);
+    expect(noBuildx.get('dockerPush')?.enabled).toBe(true);
     expect(menu('demo:/shop', { git: 'missing' }).get('pull')?.reason).toBe(t('reason.gitMissing'));
     expect(menu('demo:/shop', { agy: 'missing' }).get('analyze')?.reason).toBe(
       t('reason.agyMissing'),

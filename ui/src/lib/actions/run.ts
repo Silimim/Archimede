@@ -23,6 +23,7 @@ export function entriesFor(nodeId: string): MenuEntry[] {
   return actionsFor(ref, {
     tree,
     tool: (id) => tools.health(id),
+    buildxMissing: tools.buildxMissing,
     jobs: {
       retryable: (ids) => jobs.retryableFor(ids) !== null,
       any: (ids) => jobs.latestFor(ids) !== null,

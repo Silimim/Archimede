@@ -11,11 +11,18 @@
   import { nav } from '../stores/navigation.svelte';
   import { ui } from '../stores/ui.svelte';
   import { workspace } from '../stores/workspace.svelte';
-  import { GIT_DIALOG } from '../actions/catalog';
+  import { DOCKER_DIALOG, GIT_DIALOG } from '../actions/catalog';
   import { entriesFor } from '../actions/run';
 
-  // Le operazioni git hanno il loro dialog (GitOperationDialog).
-  const request = $derived(ui.dialog && !GIT_DIALOG.has(ui.dialog.action) ? ui.dialog : null);
+  // Le operazioni git e Docker hanno i loro dialog.
+  const request = $derived(
+    ui.dialog &&
+      !GIT_DIALOG.has(ui.dialog.action) &&
+      !DOCKER_DIALOG.has(ui.dialog.action) &&
+      ui.dialog.action !== 'dockerConfig'
+      ? ui.dialog
+      : null,
+  );
   const ref = $derived<NodeRef | null>(
     request && workspace.tree ? findNode(workspace.tree, request.nodeId) : null,
   );

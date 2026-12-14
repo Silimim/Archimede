@@ -9,6 +9,16 @@
   const NAMES: Record<ToolId, string> = { git: 'git', docker: 'Docker', agy: 'agy', gh: 'gh' };
 
   function statusText(id: ToolId, health: ToolHealth): string {
+    const docker = tools.docker;
+    if (id === 'docker' && docker?.daemon.reachable) {
+      return t('tool.dockerRunning', {
+        version: docker.daemon.version ?? '?',
+        buildx: docker.buildx ?? t('tool.buildxMissing'),
+      });
+    }
+    if (id === 'docker' && health === 'stopped' && docker?.daemon.error) {
+      return `${t('tool.status.stopped', { tool: NAMES[id] })} — ${docker.daemon.error}`;
+    }
     return t(`tool.status.${health}` as MessageKey, { tool: NAMES[id] });
   }
 </script>

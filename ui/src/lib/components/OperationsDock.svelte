@@ -291,6 +291,14 @@
                             {/if}
                           </span>
                         </div>
+                        {#if step.status === 'succeeded' && step.data.pushed.length > 0}
+                          <p class="pushed mono">
+                            {t('dock.pushed', { reference: step.data.pushed[0] ?? '' })}{step.data
+                              .pushed.length > 1
+                              ? ` (+${step.data.pushed.length - 1})`
+                              : ''}
+                          </p>
+                        {/if}
                         {#if step.error && step.status === 'failed'}
                           <div class="error">
                             <p>
@@ -300,6 +308,20 @@
                                   — {step.error.detail}
                                 </span>{/if}
                             </p>
+                            {#if step.error.location?.step || step.error.location?.line}
+                              <p class="location">
+                                {t('dock.failedAt', {
+                                  step: [
+                                    step.error.location.step,
+                                    step.error.location.line
+                                      ? `${step.error.location.file ?? 'Dockerfile'}:${step.error.location.line}`
+                                      : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · '),
+                                })}
+                              </p>
+                            {/if}
                             <p class="suggestion">{step.error.suggestion}</p>
                             {#if step.error.files.length > 0}
                               <ul class="files">
@@ -680,6 +702,19 @@
 
   .suggestion {
     color: var(--text-muted);
+  }
+
+  .location {
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+
+  .pushed {
+    margin: 0 0 2px 30px;
+    color: var(--text-faint);
+    overflow-wrap: anywhere;
   }
 
   .files {

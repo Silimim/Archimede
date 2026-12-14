@@ -29,4 +29,11 @@ export const en: Partial<Record<MessageKey, string>> = {
   'workspace.rescan': 'Rescan',
   'dock.title': 'Operations',
   'dock.idle': 'No operations running',
+  'action.dockerBuild': 'Docker build',
+  'action.dockerPush': 'Docker push',
+  'action.dockerBuildPush': 'Docker build & push',
+  'action.dockerConfig': 'Configure Docker…',
+  'dockerDialog.title': 'Docker build & push',
+  'dockerConfig.title': 'Docker settings',
+  'dockerConfig.save': 'Save',
 };

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HealthSummary } from './bindings';
+import { EMPTY_DOCKER_DEFAULTS } from './demo';
 import {
   applyHealthChange,
   call,
@@ -76,6 +77,7 @@ function sampleTree(): Tree {
         color: null,
         icon: null,
         registry: null,
+        dockerDefaults: EMPTY_DOCKER_DEFAULTS,
         services: [service('c:/projects/blog', 'blog')],
         health: idle,
       },
@@ -89,6 +91,7 @@ function sampleTree(): Tree {
         color: null,
         icon: null,
         registry: null,
+        dockerDefaults: EMPTY_DOCKER_DEFAULTS,
         services: [service('c:/projects/shop/api', 'api')],
         health: idle,
       },
