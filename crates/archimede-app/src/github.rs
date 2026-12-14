@@ -1,9 +1,11 @@
 //! GitHub nella shell (§10, Fase 6): autenticazione, monitor della CI e collegamento con
 //! l'engine (un run fallito diventa un errore `GH_CI_FAILED`, una CI verde lo chiude).
 //!
-//! La UI dice quali servizi sono visibili e se la finestra è attiva
-//! (`github_watch`): solo allora il monitor interroga GitHub.
+//! La UI dice quali servizi sono a schermo e se la pagina è visibile (`github_watch`); il
+//! focus arriva dagli eventi nativi della finestra: solo con entrambi il monitor interroga
+//! GitHub.
 
+use std::collections::BTreeSet;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,6 +19,7 @@ use archimede_core::adapters::github::monitor::{
 use archimede_core::discovery::Workspace;
 use archimede_core::engine::Engine;
 use archimede_core::errors::{OpError, codes};
+
 use archimede_core::tools::{self, ToolId};
 use tauri::AppHandle;
 use tauri_specta::Event;
@@ -30,6 +33,18 @@ pub struct Github {
     status: Mutex<GithubAuthStatus>,
     targets: Sender<()>,
     app: Arc<OnceLock<AppHandle>>,
+    watch: Mutex<Watch>,
+}
+
+/// Ciò che la UI ha a schermo e stato della finestra: il monitor interroga GitHub solo con
+/// la pagina visibile **e** la finestra con il focus (dagli eventi nativi della finestra:
+/// `document.hasFocus()` di WebView2 non è affidabile dopo un'attivazione dall'esterno).
+#[derive(Debug, Default)]
+struct Watch {
+    visible: BTreeSet<String>,
+    background: BTreeSet<String>,
+    shown: bool,
+    focused: bool,
 }
 
 fn now_ms() -> f64 {
@@ -74,9 +89,39 @@ impl Github {
             status: Mutex::default(),
             targets: tx,
             app,
+            watch: Mutex::new(Watch {
+                focused: true,
+                ..Watch::default()
+            }),
         });
         github.refresh_targets();
         github
+    }
+
+    /// Servizi a schermo e pagina visibile (dalla UI, `github_watch`).
+    pub fn watch(&self, visible: BTreeSet<String>, background: BTreeSet<String>, shown: bool) {
+        let mut watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        watch.visible = visible;
+        watch.background = background;
+        watch.shown = shown;
+        self.apply(&watch);
+    }
+
+    /// Focus della finestra principale (eventi nativi).
+    pub fn set_focused(&self, focused: bool) {
+        let mut watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        if watch.focused != focused {
+            watch.focused = focused;
+            self.apply(&watch);
+        }
+    }
+
+    fn apply(&self, watch: &Watch) {
+        self.monitor.set_watch(
+            watch.visible.clone(),
+            watch.background.clone(),
+            watch.shown && watch.focused,
+        );
     }
 
     /// L'albero è cambiato: i servizi da controllare vanno ricalcolati.

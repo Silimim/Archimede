@@ -91,8 +91,8 @@ export function watchSet(tree: Tree, level: Level, selectedId: string | null): W
 }
 
 /** Chiave per evitare chiamate ripetute con lo stesso insieme. */
-export function watchKey(set: WatchSet, active: boolean): string {
-  return `${active ? 1 : 0}|${set.visible.join(',')}|${set.background.join(',')}`;
+export function watchKey(set: WatchSet, shown: boolean): string {
+  return `${shown ? 1 : 0}|${set.visible.join(',')}|${set.background.join(',')}`;
 }
 
 /** Badge sulla bolla: nessuno senza run o senza stato. */

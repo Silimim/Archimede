@@ -117,6 +117,15 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(core)
         .invoke_handler(builder.invoke_handler())
+        .on_window_event(|window, event| {
+            // Focus nativo della finestra principale: GitHub si interroga solo con il focus.
+            if let tauri::WindowEvent::Focused(focused) = event
+                && window.label() == "main"
+                && let state::CoreState::Ready(core) = window.state::<state::CoreState>().inner()
+            {
+                core.github.set_focused(*focused);
+            }
+        })
         .setup(move |app| {
             builder.mount_events(app)?;
             if let state::CoreState::Ready(core) = app.state::<state::CoreState>().inner() {

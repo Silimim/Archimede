@@ -1,8 +1,9 @@
 /**
  * GitHub (Fase 6): stato della CI e delle PR per servizio e autenticazione. Gli stati
  * arrivano dagli eventi `github_status_changed` / `github_auth_changed`; la UI dice al core
- * solo cosa è a schermo e se la finestra è attiva (`github_watch`): il polling lo fa il
- * core, e si ferma con la finestra nascosta o non attiva.
+ * solo cosa è a schermo e se la pagina è visibile (`github_watch`). Il polling lo fa il
+ * core, che prende il focus dagli eventi nativi della finestra (`document.hasFocus()` di
+ * WebView2 non è affidabile): si ferma con la finestra nascosta o senza focus.
  */
 import { isTauri } from '@tauri-apps/api/core';
 import { commands, events } from '../bindings';
@@ -23,16 +24,16 @@ import type { Outcome } from './jobs.svelte';
 /** Attesa prima di comunicare un nuovo insieme (navigazione rapida tra i livelli). */
 const WATCH_DEBOUNCE_MS = 250;
 
-function windowActive(): boolean {
+function pageShown(): boolean {
   if (typeof document === 'undefined') return true;
-  return document.visibilityState === 'visible' && document.hasFocus();
+  return document.visibilityState === 'visible';
 }
 
 export class GithubStore {
   statuses = $state<Record<string, GithubStatus>>({});
   auth = $state<GithubAuth | null>(null);
-  /** Finestra visibile e attiva. */
-  active = $state(windowActive());
+  /** Pagina visibile (finestra non minimizzata né nascosta). */
+  shown = $state(pageShown());
   checking = $state(false);
 
   #unlisten: (() => void)[] = [];
@@ -58,16 +59,10 @@ export class GithubStore {
   async init(): Promise<void> {
     if (typeof window !== 'undefined') {
       const sync = (): void => {
-        this.active = windowActive();
+        this.shown = pageShown();
       };
-      window.addEventListener('focus', sync);
-      window.addEventListener('blur', sync);
       document.addEventListener('visibilitychange', sync);
-      this.#unlisten.push(() => {
-        window.removeEventListener('focus', sync);
-        window.removeEventListener('blur', sync);
-        document.removeEventListener('visibilitychange', sync);
-      });
+      this.#unlisten.push(() => document.removeEventListener('visibilitychange', sync));
     }
     if (!isTauri()) {
       this.#demo = true;
@@ -123,16 +118,16 @@ export class GithubStore {
       return;
     }
     const set = watchSet(tree, level, selectedId);
-    const key = watchKey(set, this.active);
+    const key = watchKey(set, this.shown);
     if (key === this.#watchKey) return;
     this.#watchKey = key;
     if (this.#timer) clearTimeout(this.#timer);
     const send = (): void => {
       this.#timer = null;
-      void call(() => commands.githubWatch(set.visible, set.background, this.active));
+      void call(() => commands.githubWatch(set.visible, set.background, this.shown));
     };
-    // La finestra che diventa inattiva ferma subito il polling.
-    if (!this.active) send();
+    // La finestra nascosta ferma subito il polling.
+    if (!this.shown) send();
     else this.#timer = setTimeout(send, WATCH_DEBOUNCE_MS);
   }
 

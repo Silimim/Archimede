@@ -587,18 +587,19 @@ pub async fn set_github_token(
 }
 
 /// Servizi visibili nella UI (polling adattivo), servizi di sfondo dentro le bolle a
-/// schermo (solo ogni 5 minuti) e finestra attiva: solo allora si interroga GitHub (§10).
+/// schermo (solo ogni 5 minuti) e pagina visibile; con il focus della finestra (dagli
+/// eventi nativi) si interroga GitHub (§10.3).
 #[tauri::command]
 pub async fn github_watch(
     state: State<'_, CoreState>,
     visible: Vec<String>,
     background: Vec<String>,
-    active: bool,
+    shown: bool,
 ) -> Result<(), CommandError> {
-    core(&state)?.github.monitor.set_watch(
+    core(&state)?.github.watch(
         visible.into_iter().collect(),
         background.into_iter().collect(),
-        active,
+        shown,
     );
     Ok(())
 }

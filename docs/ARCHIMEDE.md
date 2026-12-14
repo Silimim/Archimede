@@ -723,8 +723,10 @@ nodi visibili.
 - Cadenza: 20 s con una CI in corso, 60 s nei 10 minuti dopo un cambiamento, 5 minuti a
   riposo; PR ogni 5 minuti e solo per i visibili; i servizi di sfondo leggono solo la CI, a
   cadenza di riposo. Sotto il 10% di richieste rimaste gli intervalli si moltiplicano per 4.
-- Finestra nascosta o non attiva → nessuna richiesta: il ciclo aspetta un segnale senza timer
-  (CPU ~0%). Cambio di branch o di HEAD → nuovo controllo immediato.
+- Finestra nascosta (pagina non visibile, dalla UI) o senza focus (eventi nativi
+  `WindowEvent::Focused`: `document.hasFocus()` di WebView2 non è affidabile) → nessuna
+  richiesta: il ciclo aspetta un segnale senza timer (CPU ~0%). Al ritorno del focus i
+  controlli scaduti partono subito. Cambio di branch o di HEAD → nuovo controllo immediato.
 - Ogni risposta con `ETag` va in cache (LRU, 2048 voci); le richieste successive sono
   condizionali e un `304` non consuma il limite. Verificato su 29 repository reali: il secondo
   giro completo è fatto solo di `304`.
