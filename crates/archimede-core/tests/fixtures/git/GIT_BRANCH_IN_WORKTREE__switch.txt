@@ -1,0 +1,4 @@
+# op: switch
+# exit: 128
+# git: git version 2.51.2.windows.1
+fatal: 'feature' is already used by worktree at '/tmp/tmp.k3Jd8sQw/wt-feature'

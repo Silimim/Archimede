@@ -1,6 +1,7 @@
 //! Casi limite della discovery e delle azioni git (Fase 7): percorsi lunghi e con spazi,
 //! fine riga CRLF, repository enormi, submodule. I worktree collegati sono coperti in
-//! `discovery.rs` (`worktree_with_git_file_is_a_service`).
+//! `discovery.rs` (`worktree_with_git_file_is_a_service`) e in `engine.rs`
+//! (`branch_active_in_another_worktree_has_its_own_error`).
 
 #![allow(clippy::unwrap_used)]
 
