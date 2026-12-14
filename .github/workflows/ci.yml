@@ -93,7 +93,9 @@ jobs:
   # ("Run workflow" su qualsiasi branch, anche quello di una PR). Job separato: runner,
   # disco e cache propri, e in parallelo ai controlli.
   bundle:
-    name: Bundle (${{ matrix.name }})
+    # Nome senza espressioni: GitHub aggiunge da solo i valori della matrice, e un job
+    # saltato (sulle PR) non mostra `${{ matrix.name }}` non espanso.
+    name: Bundle
     if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     strategy:
