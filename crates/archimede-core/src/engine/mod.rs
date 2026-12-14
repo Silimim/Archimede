@@ -7,9 +7,12 @@
 //! - al riavvio i job rimasti in corso diventano `interrupted` e si possono riprendere.
 //!
 //! Le azioni sono descritte da [`steps::StepAction`] con una [`model::Resource`]: git
-//! (Fase 3) e Docker (Fase 4, build e push con il DAG delle dipendenze); l'AI (Fase 5)
-//! aggiungerà azioni ed esecutori senza toccare lo scheduler.
+//! (Fase 3), Docker (Fase 4, build e push con il DAG delle dipendenze) e le sessioni AI
+//! (Fase 5, semaforo AI = 1, [`ai_session`]).
 
+mod ai_ops;
+mod ai_plan;
+pub mod ai_session;
 pub mod clock;
 pub mod config;
 mod docker_ops;
@@ -44,6 +47,7 @@ use self::model::{
 use self::plan::{PlannedJob, plan_operation};
 use self::runner::{ActiveJob, Inner, lock};
 use self::steps::{JobRecord, StepAction, StepRecord, SwitchMode};
+use crate::adapters::ai::{AiProvider, AntigravityProvider, ProviderHealth};
 use crate::adapters::docker::settings::{KeyringStore, SecretStore};
 use crate::adapters::git::cli::stale_lock;
 use crate::adapters::git::inspect;
@@ -52,6 +56,10 @@ use crate::{Database, Error, Result};
 
 /// Righe per step lette dal disco quando il job non è più in memoria.
 const BACKLOG_PER_STEP: usize = 2000;
+/// Validità dello stato del provider AI usato dal preflight (se era pronto).
+const AI_HEALTH_TTL: Duration = Duration::from_secs(600);
+/// Dimensione massima del diff di un fix mostrato nella UI.
+const MAX_DIFF_BYTES: usize = 4 * 1024 * 1024;
 
 /// Operation Engine.
 #[derive(Clone)]
@@ -122,6 +130,7 @@ impl Engine {
         if !interrupted.is_empty() {
             tracing::warn!(jobs = ?interrupted, "job interrotti alla chiusura precedente");
         }
+        ai_session::mark_interrupted(db.connection(), now_ms())?;
         cleanup_interrupted_locks(&steps);
         let mut open_errors: BTreeMap<String, Vec<_>> = BTreeMap::new();
         for error in journal::load_open_errors(db.connection())? {
@@ -161,6 +170,8 @@ impl Engine {
             dirty_jobs: Mutex::default(),
             flush_scheduled: AtomicBool::new(false),
             last_overlay: Mutex::default(),
+            ai: std::sync::RwLock::new(Arc::new(AntigravityProvider::new())),
+            ai_health: tokio::sync::Mutex::new(None),
         });
         let engine = Self { inner };
         let background = engine.clone();
@@ -201,6 +212,7 @@ impl Engine {
             return Err(Error::invalid("PREFLIGHT_BLOCKED", reason));
         }
         let record = build_record(&job_id, &resolved, &planned);
+        let is_ai = matches!(record.operation, Operation::Ai { .. });
 
         // Rollback e ripristino vengono annotati nel job di origine.
         let followup = match (&request, &resolved.parent_id) {
@@ -223,6 +235,9 @@ impl Engine {
         }
         if let Some((parent, _)) = followup {
             self.inner.touch(&parent);
+        }
+        if is_ai {
+            ai_ops::create_session(&self.inner, &record);
         }
 
         let logs = self
@@ -454,6 +469,152 @@ impl Engine {
         }
     }
 
+    // --- AI (Fase 5) ---------------------------------------------------------------------
+
+    /// Sostituisce il provider AI (test: un `agy` finto; in futuro altri provider).
+    pub fn set_ai_provider(&self, provider: Arc<dyn AiProvider>) {
+        *self
+            .inner
+            .ai
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = provider;
+        if let Ok(mut cached) = self.inner.ai_health.try_lock() {
+            *cached = None;
+        }
+    }
+
+    /// Stato del provider AI. Senza `refresh` riusa l'ultima verifica (se recente e, con
+    /// `models`, se aveva già i modelli). Nessun polling: lo chiede la UI all'avvio, al
+    /// ritorno del focus e dalle impostazioni.
+    pub async fn ai_health(&self, models: bool, refresh: bool) -> ProviderHealth {
+        let mut cached = self.inner.ai_health.lock().await;
+        if !refresh
+            && let Some((at, health)) = cached.as_ref()
+            && at.elapsed() < AI_HEALTH_TTL
+            && (!models || health.models.is_some())
+        {
+            return health.clone();
+        }
+        let provider = self.inner.ai_provider();
+        let mut health = provider.health(models).await;
+        if !models
+            && health.models.is_none()
+            && let Some((_, previous)) = cached.as_ref()
+        {
+            health.models.clone_from(&previous.models);
+        }
+        *cached = Some((std::time::Instant::now(), health.clone()));
+        health
+    }
+
+    /// Stato del provider per il preflight: l'ultima verifica se era pronto, altrimenti
+    /// una nuova (l'utente può aver appena fatto l'accesso).
+    async fn ai_health_for_preflight(&self) -> ProviderHealth {
+        {
+            let cached = self.inner.ai_health.lock().await;
+            if let Some((at, health)) = cached.as_ref()
+                && health.ready()
+                && at.elapsed() < AI_HEALTH_TTL
+            {
+                return health.clone();
+            }
+        }
+        self.ai_health(false, true).await
+    }
+
+    /// Le ultime sessioni AI, dalla più recente.
+    ///
+    /// # Errors
+    ///
+    /// Errori del database.
+    pub fn ai_sessions(&self, limit: u32) -> Result<Vec<ai_session::AiSession>> {
+        let db = lock(&self.inner.db);
+        ai_session::list(db.connection(), limit)
+    }
+
+    /// Una sessione AI.
+    ///
+    /// # Errors
+    ///
+    /// `AI_SESSION_NOT_FOUND`; errori del database.
+    pub fn ai_session(&self, id: &str) -> Result<ai_session::AiSession> {
+        self.load_session(id)
+    }
+
+    /// Accetta il fix di una sessione: il repository resta sul branch di fix (merge
+    /// manuale); lo stash automatico, se c'è, resta da ripristinare dal job del fix.
+    ///
+    /// # Errors
+    ///
+    /// `AI_FIX_NOT_PENDING` se non c'è un fix da decidere.
+    pub fn ai_accept(&self, id: &str) -> Result<ai_session::AiSession> {
+        let session = self.load_session(id)?;
+        if !session.fix_pending() {
+            return Err(Error::invalid(
+                "AI_FIX_NOT_PENDING",
+                "nessun fix da accettare in questa sessione",
+            ));
+        }
+        ai_ops::update_session(&self.inner, id, |s| {
+            if let Some(fix) = s.fix.as_mut() {
+                fix.state = ai_session::FixState::Accepted;
+            }
+        })
+        .ok_or_else(|| Error::invalid("INTERNAL_DB", "sessione non aggiornata"))
+    }
+
+    /// Diff del fix di una sessione: da git finché il branch esiste, altrimenti dalla
+    /// copia salvata alla fine della sessione.
+    ///
+    /// # Errors
+    ///
+    /// `AI_NO_FIX` se la sessione non ha un fix; `AI_DIFF_UNAVAILABLE` se il branch non
+    /// esiste più e la copia è stata eliminata dalla retention.
+    pub async fn ai_diff(&self, id: &str) -> Result<String> {
+        let session = self.load_session(id)?;
+        let fix = session
+            .fix
+            .ok_or_else(|| Error::invalid("AI_NO_FIX", "la sessione non ha un fix"))?;
+        if let Ok(git) = self.inner.git_cli().await {
+            let repo = PathBuf::from(&fix.service.path);
+            let branch = format!("refs/heads/{}", fix.branch);
+            let spec = git
+                .command(
+                    &repo,
+                    [
+                        "diff",
+                        "--no-ext-diff",
+                        fix.base_head.as_str(),
+                        branch.as_str(),
+                    ],
+                    Duration::from_secs(60),
+                )
+                .capture_stdout();
+            if let Ok(out) = crate::process::run(
+                &spec,
+                Arc::new(crate::process::NullSink),
+                &CancellationToken::new(),
+            )
+            .await
+                && out.success()
+            {
+                return Ok(limit_diff(out.stdout.join("\n")));
+            }
+        }
+        let path = self
+            .inner
+            .logs
+            .job_dir(id)
+            .map_err(|e| Error::invalid("AI_DIFF_UNAVAILABLE", e.to_string()))?
+            .join("fix.diff");
+        std::fs::read_to_string(&path).map(limit_diff).map_err(|_| {
+            Error::not_found(
+                "AI_DIFF_UNAVAILABLE",
+                "il branch di fix non esiste più e il diff salvato non è disponibile",
+            )
+        })
+    }
+
     fn apply_retention(&self) {
         let keep: HashSet<String> = lock(&self.inner.active).keys().cloned().collect();
         let cfg = &self.inner.config.logs;
@@ -557,6 +718,11 @@ impl Engine {
                 mode.label(),
                 *policy,
             ),
+            JobRequest::AiAnalyze { .. }
+            | JobRequest::AiAnalyzeNode { .. }
+            | JobRequest::AiFix { .. }
+            | JobRequest::AiIterate { .. }
+            | JobRequest::AiDiscard { .. } => self.resolve_ai(request),
             JobRequest::RetryFailed { job_id } => {
                 let source = self.source_job(job_id)?;
                 // Anche i servizi saltati perché una loro dipendenza è fallita.
@@ -660,6 +826,12 @@ impl Engine {
     }
 
     async fn preflight(&self, resolved: &Resolved, job_id: &str) -> Result<PlannedJob> {
+        if matches!(
+            resolved.operation,
+            Operation::Ai { .. } | Operation::AiDiscard { .. }
+        ) {
+            return self.preflight_ai(resolved, job_id).await;
+        }
         if let Operation::Docker { mode } = resolved.operation {
             let resolver = Arc::clone(&self.inner.resolver);
             let services = resolved.services.clone();
@@ -691,6 +863,18 @@ impl Engine {
         .await
         .map_err(|e| Error::invalid("INTERNAL_PANIC", e.to_string()))
     }
+}
+
+fn limit_diff(mut text: String) -> String {
+    if text.len() > MAX_DIFF_BYTES {
+        let mut cut = MAX_DIFF_BYTES;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        text.push_str("\n[diff troncato]\n");
+    }
+    text
 }
 
 /// Il titolo senza i prefissi di riprova/ripresa già presenti.
@@ -754,6 +938,13 @@ fn placeholder_action(operation: &Operation) -> StepAction {
             target: String::new(),
             references: Vec::new(),
         },
+        Operation::Ai { spec } => StepAction::AiSession {
+            mode: spec.mode,
+            services: Vec::new(),
+        },
+        Operation::AiDiscard { session_id } => StepAction::AiDiscard {
+            session_id: session_id.clone(),
+        },
     }
 }
 
@@ -765,6 +956,11 @@ fn placeholder_label(operation: &Operation) -> String {
         Operation::Rollback { .. } => "Rollback".into(),
         Operation::RestoreStashes { .. } => "Ripristino stash".into(),
         Operation::Docker { mode } => mode.label().into(),
+        Operation::Ai { spec } => match spec.mode {
+            crate::adapters::ai::AiMode::Analyze => "Analisi AI".into(),
+            crate::adapters::ai::AiMode::Fix => "Fix AI".into(),
+        },
+        Operation::AiDiscard { .. } => "Scarta fix".into(),
     }
 }
 

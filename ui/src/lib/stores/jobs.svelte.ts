@@ -113,13 +113,16 @@ export class JobsStore {
     return call(() => commands.planJob(request));
   }
 
-  async start(request: JobRequest): Promise<Outcome<Job>> {
+  /** Avvia un job; con `focus` (default) lo seleziona nel dock e apre il dock. */
+  async start(request: JobRequest, { focus = true } = {}): Promise<Outcome<Job>> {
     if (!isTauri()) return this.#demo();
     const r = await call(() => commands.startJob(request));
     if (r.ok) {
       this.apply(r.data);
-      this.select(r.data.id);
-      ui.dockExpanded = true;
+      if (focus) {
+        this.select(r.data.id);
+        ui.dockExpanded = true;
+      }
     }
     return r;
   }

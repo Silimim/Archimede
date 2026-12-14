@@ -16,7 +16,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_specta::Event;
 use tokio_util::sync::CancellationToken;
 
-use crate::events::{JobFinished, JobUpdated, NodeHealthChanged, TreeChanged};
+use crate::events::{AiSessionChanged, JobFinished, JobUpdated, NodeHealthChanged, TreeChanged};
 
 /// Il core inizializzato, oppure il motivo per cui non è stato possibile farlo.
 ///
@@ -190,12 +190,20 @@ fn on_engine_event(app: &OnceLock<AppHandle>, tx: &Sender<WorkspaceTask>, event:
                 tracing::warn!(%err, "job_updated non inviato");
             }
         }
+        EngineEvent::AiSession(session) => {
+            if let Some(handle) = app.get()
+                && let Err(err) = AiSessionChanged(*session).emit(handle)
+            {
+                tracing::warn!(%err, "ai_session_changed non inviato");
+            }
+        }
         EngineEvent::JobFinished(summary) => {
-            // Build e push non cambiano lo stato git: niente da rileggere.
+            // Build e push non cambiano lo stato git: niente da rileggere. Le sessioni AI
+            // sì (branch di fix, stash), quindi si rileggono anche quelle.
             let paths: BTreeSet<String> = summary
                 .steps
                 .iter()
-                .filter(|s| s.resource == Resource::Git)
+                .filter(|s| matches!(s.resource, Resource::Git | Resource::Ai))
                 .map(|s| s.service.path.clone())
                 .collect();
             if !paths.is_empty() {

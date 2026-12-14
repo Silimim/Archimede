@@ -5,6 +5,7 @@
  */
 import { prefersReducedMotion } from 'svelte/motion';
 import { MediaQuery } from 'svelte/reactivity';
+import { AI_TIMEOUT_DEFAULT, clampTimeout } from '../ai';
 import type { Quality } from '../glass/tier';
 import { TIERS } from '../glass/tier';
 
@@ -19,6 +20,14 @@ export interface SettingsData {
   windowEffect: boolean;
   /** L'introduzione è stata completata o chiusa. */
   onboardingDone: boolean;
+  /** Modello di agy (id della CLI); vuoto: quello predefinito della CLI. */
+  aiModel: string;
+  /** Tempo massimo di una sessione AI, in secondi. */
+  aiTimeoutSecs: number;
+  /** Analisi automatica di ogni errore (D6), spenta di default. */
+  aiAutoAnalyze: boolean;
+  /** Opzione avanzata: agy approva da solo le richieste di permesso dei tool. */
+  aiSkipPermissions: boolean;
 }
 
 export const DEFAULT_SETTINGS: Readonly<SettingsData> = {
@@ -29,6 +38,10 @@ export const DEFAULT_SETTINGS: Readonly<SettingsData> = {
   // pannelli passano al finto vetro. Il blur live dei pannelli è il default più visibile.
   windowEffect: false,
   onboardingDone: false,
+  aiModel: '',
+  aiTimeoutSecs: AI_TIMEOUT_DEFAULT,
+  aiAutoAnalyze: false,
+  aiSkipPermissions: false,
 };
 
 export const SETTINGS_KEY = 'archimede.settings.v1';
@@ -57,6 +70,14 @@ export function parseSettings(raw: string | null): SettingsData {
       typeof data.onboardingDone === 'boolean'
         ? data.onboardingDone
         : DEFAULT_SETTINGS.onboardingDone,
+    aiModel: typeof data.aiModel === 'string' ? data.aiModel.trim() : DEFAULT_SETTINGS.aiModel,
+    aiTimeoutSecs: clampTimeout(data.aiTimeoutSecs),
+    aiAutoAnalyze:
+      typeof data.aiAutoAnalyze === 'boolean' ? data.aiAutoAnalyze : DEFAULT_SETTINGS.aiAutoAnalyze,
+    aiSkipPermissions:
+      typeof data.aiSkipPermissions === 'boolean'
+        ? data.aiSkipPermissions
+        : DEFAULT_SETTINGS.aiSkipPermissions,
   };
 }
 
@@ -78,6 +99,10 @@ export class Settings {
   motion = $state<MotionPreference>(DEFAULT_SETTINGS.motion);
   windowEffect = $state(DEFAULT_SETTINGS.windowEffect);
   onboardingDone = $state(DEFAULT_SETTINGS.onboardingDone);
+  aiModel = $state(DEFAULT_SETTINGS.aiModel);
+  aiTimeoutSecs = $state(DEFAULT_SETTINGS.aiTimeoutSecs);
+  aiAutoAnalyze = $state(DEFAULT_SETTINGS.aiAutoAnalyze);
+  aiSkipPermissions = $state(DEFAULT_SETTINGS.aiSkipPermissions);
 
   #storage: StorageLike | null;
 
@@ -89,6 +114,10 @@ export class Settings {
     this.motion = data.motion;
     this.windowEffect = data.windowEffect;
     this.onboardingDone = data.onboardingDone;
+    this.aiModel = data.aiModel;
+    this.aiTimeoutSecs = data.aiTimeoutSecs;
+    this.aiAutoAnalyze = data.aiAutoAnalyze;
+    this.aiSkipPermissions = data.aiSkipPermissions;
   }
 
   /** Tema effettivo (risolve "sistema"). */
@@ -114,6 +143,10 @@ export class Settings {
       motion: this.motion,
       windowEffect: this.windowEffect,
       onboardingDone: this.onboardingDone,
+      aiModel: this.aiModel,
+      aiTimeoutSecs: this.aiTimeoutSecs,
+      aiAutoAnalyze: this.aiAutoAnalyze,
+      aiSkipPermissions: this.aiSkipPermissions,
     };
   }
 

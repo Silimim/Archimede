@@ -524,6 +524,9 @@ pub fn plan_operation(
             Operation::Docker { .. } => {
                 ServiceDraft::new(service).noop("pianificato dal preflight Docker")
             }
+            Operation::Ai { .. } | Operation::AiDiscard { .. } => {
+                ServiceDraft::new(service).noop("pianificato dal preflight AI")
+            }
         })
         .collect();
     assemble(

@@ -34,6 +34,11 @@
     "allow-open-job-folder",
     "allow-docker-status",
     "allow-get-docker-config",
-    "allow-set-docker-config"
+    "allow-set-docker-config",
+    "allow-ai-health",
+    "allow-list-ai-sessions",
+    "allow-get-ai-session",
+    "allow-get-ai-diff",
+    "allow-accept-ai-fix"
   ]
 }

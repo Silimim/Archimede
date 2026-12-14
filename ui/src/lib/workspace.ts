@@ -152,6 +152,8 @@ export function reasonLabel(reason: HealthReason): string {
       return t('healthReason.operationRunning');
     case 'operationFailed':
       return t('healthReason.operationFailed', { code: reason.code, message: reason.message });
+    case 'aiAnalyzing':
+      return t('healthReason.aiAnalyzing');
   }
 }
 

@@ -30,8 +30,7 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
   risorsa, retry, politiche, rollback e isolamento dei panic (`runner`). `Engine` è la
   facciata: `plan`/`start`/`cancel`, log in diretta, report, errori aperti; i servizi li
   risolve il `Workspace` (`ServiceResolver`), che a sua volta colora le bolle con
-  l'overlay delle operazioni (`set_operations`). L'AI (Fase 5) si aggiungerà come nuova
-  `Resource`/operazione senza toccare lo scheduler.
+  l'overlay delle operazioni (`set_operations`).
   Fase 4 (Docker): `adapters/docker` (bollard solo in lettura: daemon, immagini locali,
   spazio; CLI `docker`/buildx per le azioni; `reference` per nomi e tag D2, `credentials`
   controlla la presenza delle credenziali nel docker config senza leggerne i valori,
@@ -44,10 +43,19 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
   dalle immagini da cui partono) e `engine/docker_ops.rs` (argomenti di `buildx build` e
   `push`; i build arg segreti passano come variabili d'ambiente del processo, mai negli
   argomenti, e sono oscurati nei log). Lock del repository: git esclusivo, build condiviso.
+  Fase 5 (AI, §9): `adapters/ai` (trait `AiProvider`; `AntigravityProvider` con argomenti di
+  `agy`, regole di permesso in `--settings`, stato via `--version`/`login --status`/`models`;
+  `stream.rs` parser dello stream JSON; `prompt.rs` template §9.3 e schema della diagnosi),
+  sessioni salvate in `ai_sessions` (migrazione `0005_ai`, `engine/ai_session.rs`, id = id del
+  job), `engine/ai_plan.rs` (richieste e preflight) ed `engine/ai_ops.rs` (analisi con
+  verifica git prima/dopo, fix su `archimede/fix-<jobId>` con commit automatico, scarta senza
+  residui). Le sessioni sono step con `Resource::Ai` (semaforo 1, mai ritentate, non aprono
+  errori); i servizi coinvolti vanno in `analyzing`. Test con un `agy` finto
+  (`tests/fixtures/ai/fake-agy.mjs`, eseguito con Node) in `tests/ai_engine.rs`.
 - `crates/archimede-app` — shell Tauri 2: comandi IPC in `src/commands.rs` (tra cui job,
   log in streaming su `tauri::ipc::Channel` a lotti di ~50 ms, report), eventi verso la UI
   in `src/events.rs` (`tree_changed`, `node_health_changed`, `job_updated`,
-  `job_finished`), stato e thread delle operazioni in `src/state.rs` (notifica di sistema a
+  `job_finished`, `ai_session_changed`), stato e thread delle operazioni in `src/state.rs` (notifica di sistema a
   fine job se la finestra non ha il focus), capability in
   `capabilities/`, configurazione in `tauri.conf.json`. `tauri.windows.conf.json` è un merge
   patch JSON: ripete **tutta** la finestra principale con `transparent: true` (serve a Mica,
@@ -63,7 +71,10 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
     d3-force in un Web Worker (`sim.worker.ts`), scena e layout puri, `Constellation.svelte`.
   - `stores/` — stato con runes (`*.svelte.ts`): impostazioni, navigazione, workspace (IPC o
     dati demo), strumenti, UI, job (`jobs.svelte.ts`, aggiornato dagli eventi, senza
-    polling). `actions/` — catalogo del menu contestuale §6.2 e palette.
+    polling), AI (`ai.svelte.ts`: stato di agy all'avvio e al focus, sessioni dall'evento,
+    analisi automatica D6). `actions/` — catalogo del menu contestuale §6.2 e palette.
+  - `ai.ts` — logica pura dell'AI: stato del provider, opzioni, diff per file, analisi
+    automatica. `AiPanel` (diagnosi, diff, accetta/scarta/itera/riprova) e `DiffView`.
   - `jobs.ts` — logica pura dei job (ordinamento, progresso, stati) e `LogBuffer` del log
     viewer (deduplica storico/diretta, capacità limitata, filtro).
   - `components/` — finestra (§6.1): barra, inspector, dock delle operazioni con log

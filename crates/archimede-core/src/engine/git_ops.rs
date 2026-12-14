@@ -49,7 +49,10 @@ pub(crate) async fn execute(
             ensure_unlocked(ctx).await?;
             restore_stash(ctx, message).await
         }
-        StepAction::DockerBuild { .. } | StepAction::DockerPush { .. } => {
+        StepAction::DockerBuild { .. }
+        | StepAction::DockerPush { .. }
+        | StepAction::AiSession { .. }
+        | StepAction::AiDiscard { .. } => {
             Err(OpError::new(codes::INTERNAL_PANIC).with_detail("step non git"))
         }
     }
@@ -67,7 +70,7 @@ async fn git_ok(ctx: &StepContext, op: GitOp, args: &[&str]) -> Result<ProcessOu
     }
 }
 
-async fn inspect_repo(ctx: &StepContext) -> Result<RepoInspection, OpError> {
+pub(crate) async fn inspect_repo(ctx: &StepContext) -> Result<RepoInspection, OpError> {
     let path = PathBuf::from(&ctx.service.path);
     tokio::task::spawn_blocking(move || inspect::inspect(&path))
         .await
@@ -204,7 +207,10 @@ const KNOWN_FLAGS: &[&str] = &[
     "--detach",
 ];
 
-async fn restore_stash(ctx: &StepContext, message: &str) -> Result<Option<String>, OpError> {
+pub(crate) async fn restore_stash(
+    ctx: &StepContext,
+    message: &str,
+) -> Result<Option<String>, OpError> {
     let list = ctx
         .git(&["stash", "list", "--format=%gd%x09%gs"], true)
         .await?;

@@ -33,6 +33,8 @@ export class UiStore {
   fpsOverlay = $state(false);
   menu = $state<MenuRequest | null>(null);
   dialog = $state<DialogRequest | null>(null);
+  /** Sessione AI mostrata nel pannello AI. */
+  aiSessionId = $state<string | null>(null);
   toasts = $state<Toast[]>([]);
   /** Messaggio per gli screen reader (regione live). */
   announcement = $state('');
@@ -45,7 +47,8 @@ export class UiStore {
       this.settingsOpen ||
       this.onboardingOpen ||
       this.menu !== null ||
-      this.dialog !== null
+      this.dialog !== null ||
+      this.aiSessionId !== null
     );
   }
 

@@ -11,8 +11,10 @@ use std::time::Duration;
 use archimede_core::adapters::docker::settings::KeyringStore;
 use archimede_core::adapters::docker::{self, DockerStatus};
 
+use archimede_core::adapters::ai::ProviderHealth;
 use archimede_core::discovery::Workspace;
 use archimede_core::engine::Engine;
+use archimede_core::engine::ai_session::AiSession;
 use archimede_core::engine::model::{BranchUnion, JobPlan, JobRequest, JobSummary};
 use archimede_core::logs::{LogBatch, LogPage, batch_lines};
 use archimede_core::model::{
@@ -495,4 +497,58 @@ pub async fn set_docker_config(
         Ok(ws.set_docker_settings(&project_id, &settings, &secret_values, &KeyringStore)?)
     })
     .await
+}
+
+// --- AI (Fase 5) ---------------------------------------------------------------------------
+
+/// Stato del provider AI (installato, versione, accesso; con `models` anche i modelli
+/// del piano). Senza `refresh` riusa una verifica recente: la UI lo chiede all'avvio e al
+/// ritorno del focus, mai a intervalli.
+#[tauri::command]
+pub async fn ai_health(
+    state: State<'_, CoreState>,
+    models: bool,
+    refresh: bool,
+) -> Result<ProviderHealth, CommandError> {
+    Ok(engine(&state)?.ai_health(models, refresh).await)
+}
+
+/// Le ultime sessioni AI, dalla più recente.
+#[tauri::command]
+pub async fn list_ai_sessions(
+    state: State<'_, CoreState>,
+    limit: u32,
+) -> Result<Vec<AiSession>, CommandError> {
+    let engine = engine(&state)?.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.ai_sessions(limit.clamp(1, 200)))
+        .await
+        .map_err(|e| CommandError::new("INTERNAL_PANIC", e.to_string()))?
+        .map_err(Into::into)
+}
+
+/// Una sessione AI.
+#[tauri::command]
+pub async fn get_ai_session(
+    state: State<'_, CoreState>,
+    session_id: String,
+) -> Result<AiSession, CommandError> {
+    Ok(engine(&state)?.ai_session(&session_id)?)
+}
+
+/// Diff unificato del fix proposto da una sessione AI.
+#[tauri::command]
+pub async fn get_ai_diff(
+    state: State<'_, CoreState>,
+    session_id: String,
+) -> Result<String, CommandError> {
+    Ok(engine(&state)?.ai_diff(&session_id).await?)
+}
+
+/// Accetta il fix di una sessione: il repository resta sul branch di fix.
+#[tauri::command]
+pub async fn accept_ai_fix(
+    state: State<'_, CoreState>,
+    session_id: String,
+) -> Result<AiSession, CommandError> {
+    Ok(engine(&state)?.ai_accept(&session_id)?)
 }

@@ -3,6 +3,8 @@
   import Button from '../glass/Button.svelte';
   import Dialog from '../glass/Dialog.svelte';
   import { t } from '../i18n';
+  import { isAiJob } from '../ai';
+  import { ai } from '../stores/ai.svelte';
   import { jobs } from '../stores/jobs.svelte';
   import { ui } from '../stores/ui.svelte';
 
@@ -37,6 +39,19 @@
     jobs.report = null;
   }
 
+  const canAnalyze = $derived.by(() => {
+    const req = jobs.report;
+    const job = req ? jobs.job(req.jobId) : undefined;
+    return ai.ready && job !== undefined && !isAiJob(job.kind);
+  });
+
+  function analyze(): void {
+    const req = jobs.report;
+    if (!req) return;
+    close();
+    void ai.analyzeStep(req.jobId, req.stepId);
+  }
+
   async function copy(): Promise<void> {
     try {
       await navigator.clipboard.writeText(markdown);
@@ -59,6 +74,9 @@
         {t('log.openFolder')}
       </Button>
       <Button onclick={copy} disabled={!markdown} icon="check">{t('report.copy')}</Button>
+      {#if canAnalyze}
+        <Button onclick={analyze} icon="sparkle">{t('report.analyze')}</Button>
+      {/if}
       <Button variant="primary" onclick={close}>{t('common.close')}</Button>
     {/snippet}
   </Dialog>

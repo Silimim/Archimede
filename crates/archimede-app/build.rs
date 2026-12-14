@@ -32,6 +32,11 @@ fn main() {
         "docker_status",
         "get_docker_config",
         "set_docker_config",
+        "ai_health",
+        "list_ai_sessions",
+        "get_ai_session",
+        "get_ai_diff",
+        "accept_ai_fix",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("errore nella build di Tauri");

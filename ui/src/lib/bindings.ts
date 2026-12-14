@@ -97,10 +97,25 @@ export const commands = {
 	 * elimina il valore salvato.
 	 */
 	setDockerConfig: (projectId: string, settings: DockerSettings_Deserialize, secretValues: { [key in string]: string }, options?: InvokeOptions) => typedError<DockerConfigView_Serialize, CommandError>(__TAURI_INVOKE("set_docker_config", { projectId, settings, secretValues }, options)),
+	/**
+	 * Stato del provider AI (installato, versione, accesso; con `models` anche i modelli
+	 * del piano). Senza `refresh` riusa una verifica recente: la UI lo chiede all'avvio e al
+	 * ritorno del focus, mai a intervalli.
+	 */
+	aiHealth: (models: boolean, refresh: boolean, options?: InvokeOptions) => typedError<ProviderHealth_Serialize, CommandError>(__TAURI_INVOKE("ai_health", { models, refresh }, options)),
+	/** Le ultime sessioni AI, dalla più recente. */
+	listAiSessions: (limit: number, options?: InvokeOptions) => typedError<AiSession_Serialize[], CommandError>(__TAURI_INVOKE("list_ai_sessions", { limit }, options)),
+	/** Una sessione AI. */
+	getAiSession: (sessionId: string, options?: InvokeOptions) => typedError<AiSession_Serialize, CommandError>(__TAURI_INVOKE("get_ai_session", { sessionId }, options)),
+	/** Diff unificato del fix proposto da una sessione AI. */
+	getAiDiff: (sessionId: string, options?: InvokeOptions) => typedError<string, CommandError>(__TAURI_INVOKE("get_ai_diff", { sessionId }, options)),
+	/** Accetta il fix di una sessione: il repository resta sul branch di fix. */
+	acceptAiFix: (sessionId: string, options?: InvokeOptions) => typedError<AiSession_Serialize, CommandError>(__TAURI_INVOKE("accept_ai_fix", { sessionId }, options)),
 };
 
 /** Events */
 export const events = {
+	aiSessionChanged: makeEvent<AiSessionChanged_Serialize, AiSessionChanged_Deserialize>("ai_session_changed"),
 	jobFinished: makeEvent<JobFinished_Serialize, JobFinished_Deserialize>("job_finished"),
 	jobUpdated: makeEvent<JobUpdated_Serialize, JobUpdated_Deserialize>("job_updated"),
 	nodeHealthChanged: makeEvent<NodeHealthChanged_Serialize, NodeHealthChanged_Deserialize>("node_health_changed"),
@@ -144,6 +159,292 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**  Risultato strutturato (§9.2): la card del pannello AI. */
+export type AiDiagnosis = AiDiagnosis_Serialize | AiDiagnosis_Deserialize;
+
+/**  Risultato strutturato (§9.2): la card del pannello AI. */
+export type AiDiagnosis_Deserialize = {
+	/**  Causa radice. */
+	rootCause: string,
+	/**  File coinvolti (relativi al repository, eventualmente con la riga). */
+	files?: string[],
+	/**  Correzione proposta (in modalità fix: cosa è stato cambiato). */
+	proposedFix: string,
+	/**  Confidenza. */
+	confidence: Confidence_Deserialize,
+};
+
+/**  Risultato strutturato (§9.2): la card del pannello AI. */
+export type AiDiagnosis_Serialize = {
+	/**  Causa radice. */
+	rootCause: string,
+	/**  File coinvolti (relativi al repository, eventualmente con la riga). */
+	files: string[],
+	/**  Correzione proposta (in modalità fix: cosa è stato cambiato). */
+	proposedFix: string,
+	/**  Confidenza. */
+	confidence: Confidence_Serialize,
+};
+
+/**  Il branch di fix di una sessione. */
+export type AiFix = AiFix_Serialize | AiFix_Deserialize;
+
+/**  Il branch di fix di una sessione. */
+export type AiFix_Deserialize = {
+	/**  Repository. */
+	service: ServiceRef,
+	/**  `archimede/fix-<jobId>`. */
+	branch: string,
+	/**  Branch di partenza (assente: HEAD staccato). */
+	baseBranch?: string | null,
+	/**  Commit di partenza. */
+	baseHead: string,
+	/**  Stash automatico delle modifiche dell'utente (da ripristinare scartando). */
+	stash?: string | null,
+	/**  Job che ha creato lo stash (lo marca come ripristinato). */
+	stashJob?: string | null,
+	/**  Commit del fix sul branch. */
+	commit?: string | null,
+	/**  File cambiati rispetto al commit di partenza. */
+	files: FileChange_Deserialize[],
+	/**  Stato. */
+	state: FixState,
+};
+
+/**  Il branch di fix di una sessione. */
+export type AiFix_Serialize = {
+	/**  Repository. */
+	service: ServiceRef,
+	/**  `archimede/fix-<jobId>`. */
+	branch: string,
+	/**  Branch di partenza (assente: HEAD staccato). */
+	baseBranch: string | null,
+	/**  Commit di partenza. */
+	baseHead: string,
+	/**  Stash automatico delle modifiche dell'utente (da ripristinare scartando). */
+	stash: string | null,
+	/**  Job che ha creato lo stash (lo marca come ripristinato). */
+	stashJob: string | null,
+	/**  Commit del fix sul branch. */
+	commit: string | null,
+	/**  File cambiati rispetto al commit di partenza. */
+	files: FileChange_Serialize[],
+	/**  Stato. */
+	state: FixState,
+};
+
+/**  Modalità di una sessione AI (§9.2). */
+export type AiMode = 
+/**  Sola lettura: diagnosi, nessuna modifica ai file. */
+"analyze" | 
+/**  Modifica dei file su un branch dedicato. */
+"fix";
+
+/**  Un modello disponibile. */
+export type AiModel = {
+	/**  Id da passare alla CLI. */
+	id: string,
+	/**  Nome mostrato. */
+	name: string,
+	/**  È un modello Claude. */
+	claude: boolean,
+};
+
+/**
+ *  Opzioni scelte dall'utente nelle impostazioni (salvate con il job: "riprova" le
+ *  riusa).
+ */
+export type AiOptions = AiOptions_Serialize | AiOptions_Deserialize;
+
+/**
+ *  Opzioni scelte dall'utente nelle impostazioni (salvate con il job: "riprova" le
+ *  riusa).
+ */
+export type AiOptions_Deserialize = {
+	/**
+	 *  Modello (id della CLI, es. `gemini-4-hydrogen-high`); assente: quello predefinito
+	 *  della CLI.
+	 */
+	model?: string | null,
+	/**  Tempo massimo in secondi (assente: `[engine.timeouts] ai_secs`, 10 minuti). */
+	timeoutSecs?: number | null,
+	/**
+	 *  Opzione avanzata: approva da sola ogni richiesta di permesso dei tool (comandi,
+	 *  scritture). Le regole di divieto di Archimede (niente git, niente `.git/`)
+	 *  restano valide.
+	 */
+	skipPermissions?: boolean,
+};
+
+/**
+ *  Opzioni scelte dall'utente nelle impostazioni (salvate con il job: "riprova" le
+ *  riusa).
+ */
+export type AiOptions_Serialize = {
+	/**
+	 *  Modello (id della CLI, es. `gemini-4-hydrogen-high`); assente: quello predefinito
+	 *  della CLI.
+	 */
+	model: string | null,
+	/**  Tempo massimo in secondi (assente: `[engine.timeouts] ai_secs`, 10 minuti). */
+	timeoutSecs: number | null,
+	/**
+	 *  Opzione avanzata: approva da sola ogni richiesta di permesso dei tool (comandi,
+	 *  scritture). Le regole di divieto di Archimede (niente git, niente `.git/`)
+	 *  restano valide.
+	 */
+	skipPermissions: boolean,
+};
+
+/**  Una sessione AI come la vede la UI. */
+export type AiSession = AiSession_Serialize | AiSession_Deserialize;
+
+/**  Una sessione AI è cambiata (avvio, diagnosi pronta, fix proposto, accettato o scartato). */
+export type AiSessionChanged = AiSessionChanged_Serialize | AiSessionChanged_Deserialize;
+
+/**  Una sessione AI è cambiata (avvio, diagnosi pronta, fix proposto, accettato o scartato). */
+export type AiSessionChanged_Deserialize = AiSession_Deserialize;
+
+/**  Una sessione AI è cambiata (avvio, diagnosi pronta, fix proposto, accettato o scartato). */
+export type AiSessionChanged_Serialize = AiSession_Serialize;
+
+/**  Stato di una sessione. */
+export type AiSessionStatus = 
+/**  In coda o in esecuzione. */
+"running" | 
+/**  Completata. */
+"succeeded" | 
+/**  Fallita (errore classificato nella sessione). */
+"failed" | 
+/**  Annullata. */
+"cancelled" | 
+/**  Interrotta dalla chiusura dell'app. */
+"interrupted";
+
+/**  Una sessione AI come la vede la UI. */
+export type AiSession_Deserialize = {
+	/**  Id (uguale a quello del job). */
+	id: string,
+	/**  Analisi o fix. */
+	mode: AiMode,
+	/**  Stato. */
+	status: AiSessionStatus,
+	/**  Provider (es. "Antigravity"). */
+	provider: string,
+	/**  Titolo. */
+	title: string,
+	/**  Progetto. */
+	project: string,
+	/**  Nodo da cui è partita. */
+	nodeId?: string | null,
+	/**  Servizi coinvolti. */
+	services: ServiceRef[],
+	/**  Errori analizzati. */
+	sources: AiSource[],
+	/**  Opzioni usate. */
+	options: AiOptions_Deserialize,
+	/**  Sessione da cui nasce. */
+	parentId?: string | null,
+	/**  Indicazioni dell'utente (iterazioni). */
+	feedback?: string | null,
+	/**  Conversazione dell'agente (per iterare). */
+	conversationId?: string | null,
+	/**  Modello usato. */
+	model?: string | null,
+	/**  Risultato strutturato. */
+	diagnosis?: AiDiagnosis_Deserialize | null,
+	/**  Risposta testuale (quando manca il risultato strutturato, o per completezza). */
+	response?: string | null,
+	/**  Token usati. */
+	usage?: AiUsage | null,
+	/**  Errore, se fallita. */
+	error?: OpError_Deserialize | null,
+	/**  Avvisi (permessi negati, file modificati durante un'analisi…). */
+	warnings: string[],
+	/**  Branch di fix. */
+	fix?: AiFix_Deserialize | null,
+	/**  Creazione (ms dall'epoca). */
+	createdAt: number | null,
+	/**  Fine (ms dall'epoca). */
+	finishedAt?: number | null,
+};
+
+/**  Una sessione AI come la vede la UI. */
+export type AiSession_Serialize = {
+	/**  Id (uguale a quello del job). */
+	id: string,
+	/**  Analisi o fix. */
+	mode: AiMode,
+	/**  Stato. */
+	status: AiSessionStatus,
+	/**  Provider (es. "Antigravity"). */
+	provider: string,
+	/**  Titolo. */
+	title: string,
+	/**  Progetto. */
+	project: string,
+	/**  Nodo da cui è partita. */
+	nodeId: string | null,
+	/**  Servizi coinvolti. */
+	services: ServiceRef[],
+	/**  Errori analizzati. */
+	sources: AiSource[],
+	/**  Opzioni usate. */
+	options: AiOptions_Serialize,
+	/**  Sessione da cui nasce. */
+	parentId: string | null,
+	/**  Indicazioni dell'utente (iterazioni). */
+	feedback: string | null,
+	/**  Conversazione dell'agente (per iterare). */
+	conversationId: string | null,
+	/**  Modello usato. */
+	model: string | null,
+	/**  Risultato strutturato. */
+	diagnosis: AiDiagnosis_Serialize | null,
+	/**  Risposta testuale (quando manca il risultato strutturato, o per completezza). */
+	response: string | null,
+	/**  Token usati. */
+	usage: AiUsage | null,
+	/**  Errore, se fallita. */
+	error: OpError_Serialize | null,
+	/**  Avvisi (permessi negati, file modificati durante un'analisi…). */
+	warnings: string[],
+	/**  Branch di fix. */
+	fix: AiFix_Serialize | null,
+	/**  Creazione (ms dall'epoca). */
+	createdAt: number | null,
+	/**  Fine (ms dall'epoca). */
+	finishedAt: number | null,
+};
+
+/**  Un errore analizzato: lo step fallito di un job, con il suo report. */
+export type AiSource = {
+	/**  Job fallito. */
+	jobId: string,
+	/**  Step fallito. */
+	stepId: string,
+	/**  Tentativo da analizzare (l'ultimo). */
+	attempt: number,
+	/**  Servizio. */
+	service: ServiceRef,
+	/**  Codice dell'errore. */
+	code: string,
+	/**  Messaggio dell'errore. */
+	message: string,
+	/**  Titolo del job (es. "Build · shop"). */
+	jobTitle: string,
+};
+
+/**  Token usati. */
+export type AiUsage = {
+	/**  Token in ingresso. */
+	inputTokens: number,
+	/**  Token in uscita. */
+	outputTokens: number,
+	/**  Totale. */
+	totalTokens: number,
+};
+
 /**  Informazioni di base sull'app e sull'ambiente. */
 export type AppInfo = {
 	/**  Versione dell'app. */
@@ -255,6 +556,33 @@ export type CommandError = {
 	/**  Messaggio leggibile. */
 	message: string,
 };
+
+/**  Confidenza della diagnosi. */
+export type Confidence = Confidence_Serialize | Confidence_Deserialize;
+
+/**  Confidenza della diagnosi. */
+export type Confidence_Deserialize = 
+/**  Bassa. */
+"bassa" | 
+/**  Bassa. */
+"low" | 
+/**  Media. */
+"media" | 
+/**  Media. */
+"medium" | 
+/**  Alta. */
+"alta" | 
+/**  Alta. */
+"high";
+
+/**  Confidenza della diagnosi. */
+export type Confidence_Serialize = 
+/**  Bassa. */
+"bassa" | 
+/**  Media. */
+"media" | 
+/**  Alta. */
+"alta";
 
 /**  Stato del daemon letto con bollard. */
 export type DaemonProbe = DaemonProbe_Serialize | DaemonProbe_Deserialize;
@@ -670,6 +998,42 @@ export type ExecutionPolicy =
  */
 "all_or_nothing";
 
+/**  Un file cambiato dal fix. */
+export type FileChange = FileChange_Serialize | FileChange_Deserialize;
+
+/**  Un file cambiato dal fix. */
+export type FileChange_Deserialize = {
+	/**  Percorso relativo al repository. */
+	path: string,
+	/**  Righe aggiunte (assente per i file binari). */
+	additions?: number | null,
+	/**  Righe rimosse (assente per i file binari). */
+	deletions?: number | null,
+};
+
+/**  Un file cambiato dal fix. */
+export type FileChange_Serialize = {
+	/**  Percorso relativo al repository. */
+	path: string,
+	/**  Righe aggiunte (assente per i file binari). */
+	additions: number | null,
+	/**  Righe rimosse (assente per i file binari). */
+	deletions: number | null,
+};
+
+/**  Stato del branch di fix. */
+export type FixState = 
+/**  Il fix è sul branch e aspetta una decisione. */
+"proposed" | 
+/**  L'agente non ha modificato nulla: branch già eliminato, nessun residuo. */
+"empty" | 
+/**  Accettato: resta sul branch di fix (merge manuale). */
+"accepted" | 
+/**  Scartato: branch eliminato, ritorno al branch di partenza. */
+"discarded" | 
+/**  Sostituito da un'iterazione successiva sullo stesso branch. */
+"superseded";
+
 /**  Job successivi collegati (rollback, ripristino stash). */
 export type Followups = Followups_Serialize | Followups_Deserialize;
 
@@ -892,6 +1256,8 @@ path: string;
 message: string } | 
 /**  Un'operazione è in corso sul servizio. */
 { kind: "operationRunning" } | 
+/**  Una sessione AI sta analizzando o correggendo il servizio. */
+{ kind: "aiAnalyzing" } | 
 /**  Un'operazione è fallita e l'errore è ancora aperto (§8.7). */
 { kind: "operationFailed"; 
 /**  Codice stabile (§8.3). */
@@ -1033,7 +1399,44 @@ nodeId: string;
 /**  Cosa fare. */
 mode: DockerMode; 
 /**  Politica (default: continua sugli errori). */
-policy?: ExecutionPolicy | null };
+policy?: ExecutionPolicy | null } | 
+/**  Analisi AI dell'errore di uno step fallito (sola lettura). */
+{ kind: "aiAnalyze"; 
+/**  Job fallito. */
+jobId: string; 
+/**  Step fallito. */
+stepId: string; 
+/**  Modello, timeout, permessi. */
+options: AiOptions_Deserialize } | 
+/**  Analisi AI di tutti gli errori aperti dei servizi di un nodo, in una sessione. */
+{ kind: "aiAnalyzeNode"; 
+/**  Nodo (progetto o gruppo; un servizio equivale a un'analisi singola). */
+nodeId: string; 
+/**  Modello, timeout, permessi. */
+options: AiOptions_Deserialize } | 
+/**  Fix proposto dall'AI su `archimede/fix-<jobId>`, a partire da un'analisi. */
+{ kind: "aiFix"; 
+/**  Sessione di analisi (di un solo servizio). */
+sessionId: string; 
+/**  Modifiche non committate: blocca (default) o stash automatico confermato. */
+dirty: DirtyPolicy; 
+/**  Modello, timeout, permessi. */
+options: AiOptions_Deserialize } | 
+/**  Nuova iterazione di un fix (stessa conversazione, stesso branch). */
+{ kind: "aiIterate"; 
+/**  Sessione di fix. */
+sessionId: string; 
+/**  Indicazioni per l'agente. */
+feedback: string; 
+/**  Modello, timeout, permessi. */
+options: AiOptions_Deserialize } | 
+/**
+ *  Scarta un fix: torna al branch di partenza, elimina il branch di fix e ripristina
+ *  lo stash automatico.
+ */
+{ kind: "aiDiscard"; 
+/**  Sessione di fix. */
+sessionId: string };
 
 /**  Richiesta della UI. */
 export type JobRequest_Serialize = 
@@ -1088,7 +1491,44 @@ nodeId: string;
 /**  Cosa fare. */
 mode: DockerMode; 
 /**  Politica (default: continua sugli errori). */
-policy: ExecutionPolicy | null };
+policy: ExecutionPolicy | null } | 
+/**  Analisi AI dell'errore di uno step fallito (sola lettura). */
+{ kind: "aiAnalyze"; 
+/**  Job fallito. */
+jobId: string; 
+/**  Step fallito. */
+stepId: string; 
+/**  Modello, timeout, permessi. */
+options: AiOptions_Serialize } | 
+/**  Analisi AI di tutti gli errori aperti dei servizi di un nodo, in una sessione. */
+{ kind: "aiAnalyzeNode"; 
+/**  Nodo (progetto o gruppo; un servizio equivale a un'analisi singola). */
+nodeId: string; 
+/**  Modello, timeout, permessi. */
+options: AiOptions_Serialize } | 
+/**  Fix proposto dall'AI su `archimede/fix-<jobId>`, a partire da un'analisi. */
+{ kind: "aiFix"; 
+/**  Sessione di analisi (di un solo servizio). */
+sessionId: string; 
+/**  Modifiche non committate: blocca (default) o stash automatico confermato. */
+dirty: DirtyPolicy; 
+/**  Modello, timeout, permessi. */
+options: AiOptions_Serialize } | 
+/**  Nuova iterazione di un fix (stessa conversazione, stesso branch). */
+{ kind: "aiIterate"; 
+/**  Sessione di fix. */
+sessionId: string; 
+/**  Indicazioni per l'agente. */
+feedback: string; 
+/**  Modello, timeout, permessi. */
+options: AiOptions_Serialize } | 
+/**
+ *  Scarta un fix: torna al branch di partenza, elimina il branch di fix e ripristina
+ *  lo stash automatico.
+ */
+{ kind: "aiDiscard"; 
+/**  Sessione di fix. */
+sessionId: string };
 
 /**  Stato di un job (§8.1: ogni job termina con un esito esplicito). */
 export type JobStatus = 
@@ -1347,7 +1787,13 @@ export type OperationKind =
 /**  Push delle immagini già costruite. */
 "docker_push" | 
 /**  Build e push (il push di un'immagine parte appena la sua build riesce). */
-"docker_build_push";
+"docker_build_push" | 
+/**  Analisi AI di uno o più errori (Fase 5). */
+"ai_analyze" | 
+/**  Fix proposto dall'AI su un branch dedicato. */
+"ai_fix" | 
+/**  Scarta un fix: ritorno al branch di partenza, branch di fix eliminato. */
+"ai_discard";
 
 /**  Perché un override non si applica più. */
 export type OrphanReason = 
@@ -1775,6 +2221,45 @@ export type ProjectOverrideView_Serialize = {
 	mergedInto: string | null,
 	/**  Motivo per cui l'override è orfano. */
 	orphan: OrphanReason | null,
+};
+
+/**  Stato del provider (§8.2: installato? autenticato? versione?). */
+export type ProviderHealth = ProviderHealth_Serialize | ProviderHealth_Deserialize;
+
+/**  Stato del provider (§8.2: installato? autenticato? versione?). */
+export type ProviderHealth_Deserialize = {
+	/**  Nome del provider. */
+	provider: string,
+	/**  La CLI è installata. */
+	installed: boolean,
+	/**  Percorso dell'eseguibile. */
+	path?: string | null,
+	/**  Versione. */
+	version?: string | null,
+	/**  Autenticata (assente: non verificabile con questa versione della CLI). */
+	authenticated?: boolean | null,
+	/**  Modelli disponibili sul piano dell'utente (letti solo se richiesti). */
+	models?: AiModel[] | null,
+	/**  Problema bloccante (`AI_CLI_MISSING`, `AI_NOT_AUTHENTICATED`…). */
+	error?: OpError_Deserialize | null,
+};
+
+/**  Stato del provider (§8.2: installato? autenticato? versione?). */
+export type ProviderHealth_Serialize = {
+	/**  Nome del provider. */
+	provider: string,
+	/**  La CLI è installata. */
+	installed: boolean,
+	/**  Percorso dell'eseguibile. */
+	path: string | null,
+	/**  Versione. */
+	version: string | null,
+	/**  Autenticata (assente: non verificabile con questa versione della CLI). */
+	authenticated: boolean | null,
+	/**  Modelli disponibili sul piano dell'utente (letti solo se richiesti). */
+	models: AiModel[] | null,
+	/**  Problema bloccante (`AI_CLI_MISSING`, `AI_NOT_AUTHENTICATED`…). */
+	error: OpError_Serialize | null,
 };
 
 /**  Un target Docker con le impostazioni effettive del progetto applicate. */

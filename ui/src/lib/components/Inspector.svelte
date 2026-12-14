@@ -13,11 +13,12 @@
   import { t, tn, type MessageKey } from '../i18n';
   import { nav } from '../stores/navigation.svelte';
   import { settings } from '../stores/settings.svelte';
-  import { tools } from '../stores/tools.svelte';
   import { ui } from '../stores/ui.svelte';
   import { workspace } from '../stores/workspace.svelte';
   import { formatScanTime, gitSummary, originLabel, reasonLabel } from '../workspace';
-  import { runAction } from '../actions/run';
+  import { entriesFor, runAction } from '../actions/run';
+  import { CONFIDENCE_LABEL, FIX_STATE_LABEL } from '../ai';
+  import { ai } from '../stores/ai.svelte';
   import { JOB_LABEL, jobHealth, jobsTouching } from '../jobs';
   import { jobs } from '../stores/jobs.svelte';
 
@@ -31,8 +32,11 @@
     void settle(slide.set(open ? 0 : INSPECTOR_WIDTH + 24, { instant: settings.reducedMotion }));
   });
 
-  const aiReason = $derived(
-    tools.health('agy') === 'missing' ? t('reason.agyMissing') : t('inspector.noErrorYet'),
+  /** Voce "Analizza" del menu del nodo selezionato: stessa disponibilità e motivo. */
+  const analyze = $derived(
+    ref && ref.kind !== 'group'
+      ? (entriesFor(nodeKey(ref)).find((e) => e.id === 'analyze') ?? null)
+      : null,
   );
 
   function openActions(button: HTMLElement): void {
@@ -306,11 +310,48 @@
                 {/if}
               {/each}
             {/if}
-            <Button size="sm" icon="sparkle" disabled aria-describedby="inspector-ai-reason">
+            <Button
+              size="sm"
+              icon="sparkle"
+              disabled={!analyze?.enabled}
+              aria-describedby={analyze?.reason ? 'inspector-ai-reason' : undefined}
+              onclick={() => runAction('analyze', serviceKey(s.id))}
+            >
               {t('inspector.analyze')}
             </Button>
-            <p id="inspector-ai-reason" class="muted small reason">{aiReason}</p>
+            {#if analyze?.reason}
+              <p id="inspector-ai-reason" class="muted small reason">{analyze.reason}</p>
+            {/if}
           </section>
+          {@const session = ai.latestFor(new Set([s.id]))}
+          {#if session}
+            <section>
+              <h3><Icon name="sparkle" size={14} /> {t('inspector.lastAi')}</h3>
+              <button type="button" class="job-link" onclick={() => (ui.aiSessionId = session.id)}>
+                <StateBadge
+                  state={session.status === 'running'
+                    ? 'analyzing'
+                    : session.status === 'succeeded'
+                      ? 'idle'
+                      : 'error'}
+                  compact
+                  label={t(`ai.status.${session.status}` as MessageKey)}
+                />
+                <span>
+                  {session.title}
+                  {#if session.fix}· {t(
+                      FIX_STATE_LABEL[session.fix.state],
+                    )}{:else if session.diagnosis}·
+                    {t('ai.confidence', {
+                      level: t(CONFIDENCE_LABEL[session.diagnosis.confidence]),
+                    })}{/if}
+                </span>
+              </button>
+              {#if session.diagnosis}
+                <p class="muted small ai-cause">{session.diagnosis.rootCause}</p>
+              {/if}
+            </section>
+          {/if}
         {/if}
       {/if}
     </div>
@@ -580,5 +621,14 @@
 
   .reason {
     margin: var(--space-2) 0 0;
+  }
+
+  .ai-cause {
+    display: -webkit-box;
+    margin: var(--space-2) 0 0;
+    overflow: hidden;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
   }
 </style>

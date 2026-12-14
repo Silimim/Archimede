@@ -12,7 +12,7 @@ use tauri::Manager;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
 pub use commands::{AppInfo, CommandError};
-pub use events::{JobFinished, JobUpdated, NodeHealthChanged, TreeChanged};
+pub use events::{AiSessionChanged, JobFinished, JobUpdated, NodeHealthChanged, TreeChanged};
 
 /// Percorso dei binding TypeScript generati, relativo al manifest di questo crate.
 pub const BINDINGS_PATH: &str =
@@ -58,12 +58,18 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::docker_status,
             commands::get_docker_config,
             commands::set_docker_config,
+            commands::ai_health,
+            commands::list_ai_sessions,
+            commands::get_ai_session,
+            commands::get_ai_diff,
+            commands::accept_ai_fix,
         ])
         .events(collect_events![
             TreeChanged,
             NodeHealthChanged,
             JobUpdated,
-            JobFinished
+            JobFinished,
+            AiSessionChanged
         ])
 }
 

@@ -11,7 +11,8 @@
   import { LogBuffer, formatLogTime, visibleRange, type Job } from '../jobs';
   import { jobs } from '../stores/jobs.svelte';
 
-  let { job }: { job: Job } = $props();
+  /** `compact`: senza filtro per step (pannello AI, job di un solo step). */
+  let { job, compact = false }: { job: Job; compact?: boolean } = $props();
 
   const ROW = 18;
   const buffer = new LogBuffer();
@@ -69,7 +70,8 @@
 
   const indices = $derived.by(() => {
     void version;
-    return jobs.logStep === null && query.trim() === '' ? null : buffer.filter(jobs.logStep, query);
+    const step = compact ? null : jobs.logStep;
+    return step === null && query.trim() === '' ? null : buffer.filter(step, query);
   });
   const count = $derived.by(() => {
     void version;
@@ -109,11 +111,13 @@
 
 <div class="viewer">
   <div class="tools">
-    <label class="sr-only" for="log-step">{t('log.step')}</label>
-    <select id="log-step" bind:value={jobs.logStep}>
-      <option value={null}>{t('log.allSteps')}</option>
-      {#each job.steps as s (s.id)}<option value={s.id}>{stepNames.get(s.id)}</option>{/each}
-    </select>
+    {#if !compact}
+      <label class="sr-only" for="log-step">{t('log.step')}</label>
+      <select id="log-step" bind:value={jobs.logStep}>
+        <option value={null}>{t('log.allSteps')}</option>
+        {#each job.steps as s (s.id)}<option value={s.id}>{stepNames.get(s.id)}</option>{/each}
+      </select>
+    {/if}
     <label class="search">
       <Icon name="search" size={14} />
       <span class="sr-only">{t('log.search')}</span>

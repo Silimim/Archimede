@@ -2,9 +2,10 @@
  * Azioni del menu contestuale per livello (§6.2) e loro disponibilità.
  *
  * Ogni azione si applica a tutti i servizi discendenti del nodo. Quelle delle fasi
- * successive (AI, editor/terminale) sono presenti ma disabilitate, sempre con il motivo;
- * organizzazione, apertura, operazioni git e Docker e log dei job sono attive.
+ * successive (editor/terminale) sono presenti ma disabilitate, sempre con il motivo;
+ * organizzazione, apertura, operazioni git e Docker, analisi AI e log dei job sono attive.
  */
+import type { AiStatus } from '../ai';
 import type { ToolId } from '../bindings';
 import type { NodeRef } from '../canvas/scene';
 import { t, type MessageKey } from '../i18n';
@@ -52,6 +53,8 @@ export interface ActionContext {
   tool: (id: ToolId) => ToolHealth;
   /** buildx manca (le build non sono possibili, il push sì). */
   buildxMissing?: boolean;
+  /** Stato di Antigravity CLI verificato dal core (più preciso del solo `PATH`). */
+  ai?: AiStatus;
   /** Job noti per i servizi indicati (assente: nessun job). */
   jobs?: {
     /** C'è un job concluso con step falliti da riprovare. */
@@ -186,11 +189,18 @@ const DEFINITIONS: readonly Definition[] = [
     levels: ['project', 'service'],
     label: (k) => (k === 'project' ? 'action.analyzeAll' : 'action.analyze'),
     check: (ref, ctx) => {
-      if (ctx.tool('agy') === 'missing') {
+      const status = ctx.ai ?? 'unknown';
+      if (status === 'missing' || (status === 'unknown' && ctx.tool('agy') === 'missing')) {
         return t('reason.agyMissing');
       }
-      const errors = descendantServices(ref, ctx.tree).some((s) => s.health.state === 'error');
-      return errors ? t('reason.aiSoon') : t('reason.noErrors');
+      if (status === 'unauthenticated') {
+        return t('reason.agyNotAuthenticated');
+      }
+      const services = descendantServices(ref, ctx.tree);
+      if (services.some((s) => s.health.state === 'analyzing')) {
+        return t('reason.aiRunning');
+      }
+      return services.some((s) => s.health.openErrors > 0) ? null : t('reason.noErrors');
     },
   },
   {
@@ -352,6 +362,7 @@ export function actionsFor(ref: NodeRef, ctx: ActionContext): MenuEntry[] {
 
 /** Azioni che si eseguono subito, senza dialog. */
 export const IMMEDIATE: ReadonlySet<ActionId> = new Set([
+  'analyze',
   'openFileManager',
   'openGithub',
   'retryFailed',

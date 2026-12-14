@@ -168,6 +168,8 @@ pub enum HealthReason {
     },
     /// Un'operazione è in corso sul servizio.
     OperationRunning,
+    /// Una sessione AI sta analizzando o correggendo il servizio.
+    AiAnalyzing,
     /// Un'operazione è fallita e l'errore è ancora aperto (§8.7).
     OperationFailed {
         /// Codice stabile (§8.3).

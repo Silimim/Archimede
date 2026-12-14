@@ -2,13 +2,38 @@
   import type { ToolId } from '../bindings';
   import { tooltip } from '../glass/tooltip.svelte';
   import { t, type MessageKey } from '../i18n';
+  import { ai } from '../stores/ai.svelte';
   import { TOOL_IDS, tools, type ToolHealth } from '../stores/tools.svelte';
 
   let { onopen }: { onopen: () => void } = $props();
 
   const NAMES: Record<ToolId, string> = { git: 'git', docker: 'Docker', agy: 'agy', gh: 'gh' };
 
+  /**
+   * Per agy vale lo stato verificato dal core (installato, versione, accesso), più
+   * preciso del solo rilevamento nel `PATH`: senza accesso il chip è giallo.
+   */
+  function healthOf(id: ToolId): ToolHealth {
+    if (id !== 'agy') return tools.health(id);
+    switch (ai.status) {
+      case 'ok':
+        return 'ok';
+      case 'missing':
+        return 'missing';
+      case 'unauthenticated':
+        return 'stopped';
+      default:
+        return tools.health(id);
+    }
+  }
+
   function statusText(id: ToolId, health: ToolHealth): string {
+    if (id === 'agy' && ai.status === 'ok') {
+      return t('tool.agyReady', { version: ai.health?.version ?? '?' });
+    }
+    if (id === 'agy' && ai.status === 'unauthenticated') {
+      return t('tool.agyNotAuthenticated');
+    }
     const docker = tools.docker;
     if (id === 'docker' && docker?.daemon.reachable) {
       return t('tool.dockerRunning', {
@@ -25,7 +50,7 @@
 
 <ul class="tools" aria-label={t('tool.indicators')}>
   {#each TOOL_IDS as id (id)}
-    {@const health = tools.health(id)}
+    {@const health = healthOf(id)}
     <li>
       <button
         type="button"
@@ -37,7 +62,9 @@
         <span class="dot" aria-hidden="true"></span>
         <span aria-hidden="true">{NAMES[id]}</span>
         {#if health === 'missing' || health === 'stopped'}
-          <span class="flag" aria-hidden="true">{health === 'missing' ? '!' : '‖'}</span>
+          <span class="flag" aria-hidden="true">
+            {health === 'missing' || id === 'agy' ? '!' : '‖'}
+          </span>
         {/if}
       </button>
     </li>

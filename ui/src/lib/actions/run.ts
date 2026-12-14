@@ -1,6 +1,7 @@
 /** Esecuzione delle azioni del menu contestuale e della palette. */
 import { coreId, findNode } from '../canvas/scene';
 import { t } from '../i18n';
+import { ai } from '../stores/ai.svelte';
 import { jobs } from '../stores/jobs.svelte';
 import { tools } from '../stores/tools.svelte';
 import { ui } from '../stores/ui.svelte';
@@ -24,6 +25,7 @@ export function entriesFor(nodeId: string): MenuEntry[] {
     tree,
     tool: (id) => tools.health(id),
     buildxMissing: tools.buildxMissing,
+    ai: ai.status,
     jobs: {
       retryable: (ids) => jobs.retryableFor(ids) !== null,
       any: (ids) => jobs.latestFor(ids) !== null,
@@ -56,6 +58,12 @@ export async function runAction(
   if (action === 'showLog') {
     const job = jobs.latestFor(ids);
     if (job) jobs.showLog(job.id);
+    return;
+  }
+  if (action === 'analyze') {
+    // Un servizio con un solo errore è un'analisi singola; un progetto, una sessione con
+    // tutti i suoi errori aperti.
+    await ai.analyzeNode(coreId(ref));
     return;
   }
   if (action === 'retryFailed') {

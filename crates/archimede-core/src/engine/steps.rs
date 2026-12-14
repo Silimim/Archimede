@@ -103,6 +103,18 @@ pub enum StepAction {
         /// Riferimenti completi da pubblicare.
         references: Vec<String>,
     },
+    /// Sessione AI (i dettagli sono nell'operazione del job).
+    AiSession {
+        /// Analisi o fix.
+        mode: crate::adapters::ai::AiMode,
+        /// Servizi su cui lavora l'agente (stato `analyzing`).
+        services: Vec<String>,
+    },
+    /// Scarta il fix di una sessione AI.
+    AiDiscard {
+        /// Sessione.
+        session_id: String,
+    },
 }
 
 impl StepAction {
@@ -111,6 +123,7 @@ impl StepAction {
         match self {
             Self::DockerBuild { .. } => Resource::DockerBuild,
             Self::DockerPush { .. } => Resource::DockerPush,
+            Self::AiSession { .. } => Resource::Ai,
             _ => Resource::Git,
         }
     }
@@ -120,7 +133,11 @@ impl StepAction {
     /// tocca.
     pub fn repo_access(&self) -> RepoAccess {
         match self {
-            Self::DockerBuild { .. } => RepoAccess::Shared,
+            Self::DockerBuild { .. }
+            | Self::AiSession {
+                mode: crate::adapters::ai::AiMode::Analyze,
+                ..
+            } => RepoAccess::Shared,
             Self::DockerPush { .. } => RepoAccess::None,
             _ => RepoAccess::Exclusive,
         }
@@ -135,7 +152,14 @@ impl StepAction {
             Self::GitRestoreStash { .. } => "git_stash",
             Self::DockerBuild { .. } => "docker_build",
             Self::DockerPush { .. } => "docker_push",
+            Self::AiSession { .. } | Self::AiDiscard { .. } => "ai",
         }
+    }
+
+    /// Un fallimento apre un errore sul servizio (§8.7). Le sessioni AI no: il servizio
+    /// ha già il suo errore, e l'esito della sessione si vede nel pannello AI.
+    pub fn opens_errors(&self) -> bool {
+        !matches!(self, Self::AiSession { .. } | Self::AiDiscard { .. })
     }
 
     /// Errori aperti chiusi da un successo: un pull riuscito chiude anche un fetch
@@ -148,6 +172,7 @@ impl StepAction {
             Self::GitRestoreStash { .. } => &["git_stash"],
             Self::DockerBuild { .. } => &["docker_build"],
             Self::DockerPush { .. } => &["docker_push"],
+            Self::AiSession { .. } | Self::AiDiscard { .. } => &[],
         }
     }
 }

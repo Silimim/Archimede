@@ -518,20 +518,82 @@ del Dockerfile e la riga; per git estrae il messaggio `error:`/`fatal:` e i file
 
 ### 9.1 Come funziona Antigravity headless
 
-Antigravity CLI (`agy`) supporta una **modalità headless/print**: `agy -p "<prompt>"` invia un
-singolo prompt all'agente, restituisce la risposta ed esce. Opzioni rilevanti dalla documentazione
-ufficiale: `--output-format text|json|stream-json`, `--json-schema` per output strutturato,
-`--print-timeout` (default 5 min), `--log-file`, `--continue`/`-c` per proseguire l'ultima
-conversazione. L'autenticazione headless **riusa le credenziali in cache**: l'utente deve fare
-login una volta in una sessione interattiva; senza, il comando esce con errore di
-autenticazione (che Archimede mappa su `AI_NOT_AUTHENTICATED` con istruzioni).
+Antigravity CLI (`agy`) ha una **modalità headless/print**: `agy -p "<prompt>"` invia un singolo
+prompt all'agente, ne mostra il lavoro ed esce. Quanto segue è **verificato all'inizio della
+Fase 5** sulla reference ufficiale e su `agy` 1.5.28–1.5.30 installato (Windows 11), con prove
+reali in una cartella temporanea isolata.
 
-I modelli Claude disponibili in Antigravity (al momento: Claude Opus 5.5 e Claude Sonnet 5.5)
-dipendono dal piano dell'utente; la selezione è nelle impostazioni di Archimede.
+**Flag usati da Archimede** (sempre programma + array di argomenti, §8):
 
-> ⚠️ Nomi di flag e modelli vanno **verificati sulla reference ufficiale** all'inizio della
-> Fase 5: la CLI è giovane e alcune opzioni sono cambiate tra le versioni. Tutto ciò che
-> dipende dalla CLI è isolato in un adapter (§9.5).
+| Flag | Uso in Archimede | Note verificate |
+|------|------------------|-----------------|
+| `-p <prompt>` | prompt del template §9.3 | il prompt è l'argomento del flag |
+| `--output-format stream-json` | output in diretta nel pannello AI | un oggetto JSON per riga, vedi sotto |
+| `--json-schema <json>` | diagnosi strutturata (`rootCause`, `files[]`, `proposedFix`, `confidence`) | JSON inline o percorso; il risultato arriva in `result.structured_output` |
+| `--mode plan` / `--mode accept-edits` | analisi / fix | **senza `--mode`, `-p` usa `auto`** (esegue comandi): Archimede lo passa sempre. Un valore sconosciuto dà solo un avviso e prosegue |
+| `--settings <json>` | regole di permesso della sessione | JSON inline validato: una chiave sconosciuta fa uscire con codice 1 |
+| `--print-timeout <durata>` | timeout della sessione (es. `600s`) | durata Go: un numero senza unità è rifiutato |
+| `--model <id>` | modello scelto nelle impostazioni | id da `agy models`; un id sconosciuto esce con codice 1 e `status: "ERROR"` |
+| `--conversation <id>` | iterazione del fix; ripresa di una sessione rimasta senza risposta | funziona con `-p` (verificato): riprende la conversazione salvata, più sicuro di `--continue` che prende l'ultima qualsiasi |
+| `--add-dir <dir>` | cartella con report e log; altri repository nell'analisi di progetto | ripetibile |
+| `--disable-slash-commands` | **non usato** | spegne `--mode plan` («--mode plan has no effect while slash command expansion is disabled»): la modalità piano è un comando `/plan` espanso. Il prompt di Archimede non inizia mai con `/` |
+| `--dangerously-skip-permissions` | solo con l'opzione avanzata (§9.4) | le regole *deny* restano valide anche così |
+
+Sottocomandi usati per lo stato (§6.4): `agy --version`; `agy login --status` (codice 0 con
+accesso, 1 senza, ~1 s); `agy models` (righe `id<TAB>Nome` dopo «Fetching available models…»,
+~4 s, solo all'apertura delle impostazioni). Esistono anche `login`, `logout`, `usage [--json]`
+(quote settimanali e a 5 ore), `conversations`, `changelog`.
+
+**Stream JSON**: eventi `init` (id della conversazione, cartella, tool disponibili, modalità dei
+permessi), `step_update` (indice, stato `ACTIVE`/`DONE`/`ERROR`, tipo `user_input` /
+`agent_response` / `tool` / `finish`, testo incrementale `text_delta`, tool con parametri, output
+ed eventuale errore — anche i permessi negati) e un `result` finale (`status` `SUCCESS`/`ERROR`,
+`response`, `error`, `duration_seconds`, `usage`, `structured_output`). Il parser
+(`adapters/ai/stream.rs`) li trasforma in eventi tipizzati; le catture reali sono in
+`crates/archimede-core/tests/fixtures/ai/`.
+
+**Autenticazione**: headless riusa le credenziali salvate dal login interattivo (`agy login`,
+OAuth Google). **Senza accesso `agy -p` non esce**: scrive su stderr «Authentication required.
+Please visit the URL…» e aspetta 60 s un codice incollato. Archimede riconosce il messaggio,
+termina subito il processo e mostra `AI_NOT_AUTHENTICATED` («esegui `agy login` in un
+terminale»); prima di ogni sessione il preflight controlla `agy login --status`. Archimede non
+inserisce mai credenziali né codici.
+
+**Modelli**: dipendono dal piano dell'utente e si leggono con `agy models`. Sul piano usato per
+la verifica la CLI elenca **solo modelli Gemini 4 Hydrogen** (`gemini-4-hydrogen-high`,
+`-xhigh`, `-medium`, `-low`) e **nessun modello Claude**. Le impostazioni mostrano quindi i
+modelli che `agy` elenca davvero (i Claude, se presenti, in un gruppo dedicato) con un avviso
+quando non ce ne sono; il default è il modello predefinito della CLI.
+
+**Modalità e permessi** (reference «Modes» e «Permissions»): le regole sono `azione(target)` con
+azioni `read_file`, `write_file`, `read_url`, `execute_url`, `download_url`, `command`, `mcp`
+(`command(regex:…)` per le espressioni regolari); precedenza *deny* > *ask* > *allow*; le *deny*
+valgono in ogni modalità. Prova reale in `--mode plan` con
+`{"permissions":{"deny":["write_file(*)","command(regex:git( .*)?)"]}}`: lettura riuscita,
+scrittura negata (nessun file creato), risultato `SUCCESS` con `structured_output`. In plan mode
+agy prova anche a salvare il proprio piano nella sua cartella (`~/.gemini/antigravity-cli/brain`):
+la scrittura viene negata, senza effetti sull'analisi (Archimede non la mostra come avviso).
+
+**Permessi in headless: nessuna richiesta deve restare aperta.** Un'azione senza regola (né
+*allow* né *deny*) è una richiesta *ask*: in headless viene negata in automatico e **la
+sessione termina con `status: "SUCCESS"` ma senza risposta**, con su stderr «jetski: no output
+produced — a tool required the "read_file" permission that headless mode cannot prompt for».
+Verificato con una lettura fuori dalle cartelle consentite e con una lettura in `.git/` (che agy
+tratta come *ask* anche dentro un percorso consentito). Una regola *deny* esplicita invece nega
+l'azione e l'agente prosegue. Per questo Archimede passa regole complete: *allow* `read_file` sui
+repository e sulla cartella della sessione (nel fix anche `write_file` sui repository); *deny*
+`read_file`/`write_file` su ogni `.git`, `command(*)` (nel fix con l'opzione avanzata solo i
+comandi git), `write_file(*)` nell'analisi, `read_url(*)`, `execute_url(*)`, `download_url(*)`,
+`mcp(*)`. Se agy si ferma comunque senza risposta (lettura fuori dai repository), Archimede
+riprende **una volta** la stessa conversazione chiedendo di rispondere con quanto raccolto
+(verificato: la ripresa risponde). Lo stream grezzo di ogni sessione è salvato in
+`<runs>/<jobId>/ai/agy-stream.ndjson` per diagnosticare casi inattesi.
+
+**Prova reale** (`tests/ai_real.rs`, solo con `ARCHIMEDE_REAL_AGY=1`): repository temporaneo con
+una build Docker rotta di proposito (lo script cerca `config/versione.txt`, il file è
+`config/version.txt`); dal job fallito, un'analisi: diagnosi strutturata corretta (riga 3 di
+`build.sh`, confidenza alta) in ~70 s e ~45k token, repository invariato, due comandi tentati
+dall'agente negati. Lo stream è la fixture `analisi-build-docker.ndjson`.
 
 ### 9.2 Flusso
 
@@ -557,7 +619,7 @@ ErrorReport ──► [Analizza] ──► agy -p (modalità ANALISI, sola lettu
    branch corrente, lancia `agy` autorizzato a modificare i file, poi mostra il **diff**
    (`git diff`) nella UI. L'utente decide: accettare (resta sul branch di fix, può fare commit),
    scartare (torna al branch originale ed elimina il branch di fix), oppure chiedere una nuova
-   iterazione (`--continue`).
+   iterazione (`--conversation <id>` della sessione, sullo stesso branch).
 3. **Riprova**: con un clic si rilancia lo step fallito sul codice corretto.
 4. **Analisi di progetto**: da un Project con più errori si può lanciare un'unica analisi che
    riceve tutti i report (utile quando la causa è comune, es. immagine base rotta).
@@ -575,24 +637,42 @@ Non eseguire push, non modificare la configurazione git, non toccare file fuori 
 
 ### 9.4 Sicurezza dell'esecuzione AI
 
-- Default: **niente auto-approvazione totale** dei tool dell'agente (no flag tipo
-  `--dangerously-skip-permissions`); attivabile solo da impostazioni avanzate con avviso.
-- Le modifiche avvengono **solo sul branch di fix**, mai direttamente sul branch di lavoro.
-- Il working tree deve essere pulito prima del fix (altrimenti stash automatico con conferma).
-- Timeout e cancellazione come per ogni altro step.
+- Default: **niente auto-approvazione totale** dei tool dell'agente; `--dangerously-skip-permissions`
+  è attivabile solo dalle impostazioni avanzate, con avviso, e le regole *deny* restano attive.
+- **Analisi**: `--mode plan` con *deny* su `write_file(*)` e `command(*)`; il report e il log dello
+  step fallito sono copiati in `<runs>/<jobId>/ai/` e letti da lì (`--add-dir`). Prima e dopo,
+  Archimede confronta HEAD, stato e diff del repository: se qualcosa è cambiato lo segnala.
+- **Fix**: `--mode accept-edits`, scritture consentite solo nei repository, *deny* su `.git/` e su
+  ogni comando (con l'opzione avanzata solo sui comandi `git`); le modifiche avvengono **solo sul branch di fix** `archimede/fix-<jobId>`, creato dal branch
+  corrente. A fine sessione Archimede le committa sul branch (`commit --no-verify`, autore
+  «Archimede (AI)»): il diff mostrato è `base..branch` e scartare non lascia residui. Un fix senza
+  modifiche si annulla da solo.
+- Working tree pulito prima del fix (file non tracciati compresi); altrimenti stash automatico
+  `archimede:ai:<jobId>` (con `--include-untracked`) dopo conferma, ripristinato quando si scarta.
+- **Scarta**: ritorno al branch di partenza, `branch -D` del branch di fix, ripristino dello
+  stash. **Accetta**: il repository resta sul branch di fix; merge e push restano all'utente.
+- Le sessioni AI sono job dell'Operation Engine (semaforo AI = 1, timeout, annullamento, log
+  redatti); non sono mai ritentate automaticamente (quota) e non aprono errori sul servizio.
+  Durante una sessione le bolle coinvolte sono in stato `analyzing`.
 
 ### 9.5 Astrazione del provider
 
 ```rust
-trait AiProvider {
-    async fn analyze(&self, req: AnalysisRequest, sink: LogSink) -> Result<AnalysisResult, AiError>;
-    async fn fix(&self, req: FixRequest, sink: LogSink) -> Result<FixResult, AiError>;
-    async fn health(&self) -> ProviderHealth; // installato? autenticato? versione?
+trait AiProvider: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn health(&self, models: bool) -> BoxFuture<'_, ProviderHealth>; // installato, versione, accesso, modelli
+    fn analyze(&self, req: AiRequest, run: AiRun) -> BoxFuture<'_, Result<AiOutcome, OpError>>;
+    fn fix(&self, req: AiRequest, run: AiRun) -> BoxFuture<'_, Result<AiOutcome, OpError>>;
 }
 ```
 
-Implementazione iniziale: `AntigravityProvider`. In futuro: Claude Code CLI (`claude -p`) o altri,
-senza toccare il resto dell'app.
+`AiRun` porta il sink del log dello step e il token di annullamento; git, branch, stash e diff
+restano all'engine (`engine/ai_ops.rs`), così un altro provider deve solo eseguire l'agente.
+Implementazione: `AntigravityProvider` (`adapters/ai/`). In futuro: Claude Code CLI
+(`claude -p`) o altri, senza toccare il resto dell'app. Codici d'errore: `AI_CLI_MISSING`,
+`AI_NOT_AUTHENTICATED`, `AI_MODEL_UNAVAILABLE`, `AI_TIMEOUT`, `AI_QUOTA_EXCEEDED`,
+`AI_FIX_INVALID`, `AI_UNKNOWN`. Le sessioni sono salvate nella tabella `ai_sessions`
+(migrazione 0005), con lo stesso id del job.
 
 ---
 
@@ -932,7 +1012,7 @@ Da chiudere all'inizio della fase indicata:
 | D3 | Distribuzioni Linux di riferimento | 7 | Ubuntu 24.04 LTS e Fedora ultima |
 | D4 | Licenza e repository (pubblico/privato) | 0 | Da decidere |
 | D5 | Lingua dell'interfaccia | 2 | Italiano + inglese con i18n fin dall'inizio |
-| D6 | Analisi AI automatica a ogni errore | 5 | Disattivata di default (consumo di quota), attivabile |
+| D6 | Analisi AI automatica a ogni errore | 5 | **Decisa**: disattivata di default (consumo di quota), attivabile nelle impostazioni; parte solo se agy è pronto, una sessione per job fallito |
 
 ---
 
@@ -945,3 +1025,7 @@ Da chiudere all'inizio della fase indicata:
 - Antigravity CLI — Headless mode: https://antigravity.google/docs/cli/headless/
 - Antigravity CLI — Command reference: https://antigravity.google/docs/cli/reference/
 - Antigravity — Scelta del modello: https://antigravity.google/docs/models
+- Antigravity CLI — Modes: https://antigravity.google/docs/cli/modes/
+- Antigravity — Permissions (CLI): https://antigravity.google/docs/permissions?tab=cli
+- Antigravity — Sandbox (CLI): https://antigravity.google/docs/sandbox?tab=cli
+- Antigravity — Settings (CLI): https://antigravity.google/docs/settings?tab=cli

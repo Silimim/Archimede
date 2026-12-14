@@ -3,6 +3,7 @@
  * playground e per lo stress test del canvas (300 bolle, §12.2). Mai usati nell'app
  * quando il core risponde.
  */
+import type { AiSession } from './ai';
 import type { Health, HealthCounts, HealthReason, HealthSummary } from './bindings';
 import type { Group, Project, Service, Tree } from './workspace';
 
@@ -202,3 +203,82 @@ export function stressTree(count: number): Tree {
   }
   return { ...demoTree(), groups: [], projects };
 }
+
+/** Sessione AI di esempio (fix proposto su `shop/api`) per l'anteprima del pannello AI. */
+export function demoAiSessions(): AiSession[] {
+  const svc = {
+    id: 'demo:/shop/api',
+    name: 'api',
+    path: 'C:\\Projects\\shop\\api',
+    project: 'shop',
+  };
+  const now = Date.now();
+  return [
+    {
+      id: 'demo-ai-fix',
+      mode: 'fix',
+      status: 'succeeded',
+      provider: 'antigravity',
+      title: 'Fix AI · shop/api',
+      project: 'shop',
+      nodeId: svc.id,
+      services: [svc],
+      sources: [
+        {
+          jobId: 'demo-job',
+          stepId: 'demo-step',
+          attempt: 1,
+          service: svc,
+          code: 'DOCKER_BUILD_FAILED',
+          message: 'la build dell’immagine è fallita',
+          jobTitle: 'Build · shop',
+        },
+      ],
+      options: { model: null, timeoutSecs: 600, skipPermissions: false },
+      parentId: 'demo-ai-analisi',
+      feedback: null,
+      conversationId: 'demo',
+      model: 'gemini-4-hydrogen-high',
+      diagnosis: {
+        rootCause:
+          'Il Dockerfile copia package-lock.json, ma il file è stato rinominato in npm-shrinkwrap.json: lo step COPY fallisce.',
+        files: ['Dockerfile'],
+        proposedFix: 'Aggiornare l’istruzione COPY con il nome corretto del lockfile.',
+        confidence: 'alta',
+      },
+      response: null,
+      usage: { inputTokens: 18200, outputTokens: 950, totalTokens: 19150 },
+      error: null,
+      warnings: [],
+      fix: {
+        service: svc,
+        branch: 'archimede/fix-demo-ai-fix',
+        baseBranch: 'main',
+        baseHead: '4f2c9a1e0b7d3c5a8e6f1b2d4c6a8e0f1a3b5c7d',
+        stash: null,
+        stashJob: null,
+        commit: '9b1d2e3f',
+        files: [{ path: 'Dockerfile', additions: 1, deletions: 1 }],
+        state: 'proposed',
+      },
+      createdAt: now - 95_000,
+      finishedAt: now - 48_000,
+    },
+  ];
+}
+
+/** Diff del fix di esempio. */
+export const DEMO_AI_DIFF = [
+  'diff --git a/Dockerfile b/Dockerfile',
+  'index 3c1a2b4..7d9e0f1 100644',
+  '--- a/Dockerfile',
+  '+++ b/Dockerfile',
+  '@@ -3,7 +3,7 @@ FROM node:22-alpine AS build',
+  ' WORKDIR /app',
+  ' ',
+  '-COPY package.json package-lock.json ./',
+  '+COPY package.json npm-shrinkwrap.json ./',
+  ' RUN npm ci',
+  ' COPY . .',
+  ' RUN npm run build',
+].join('\n');
