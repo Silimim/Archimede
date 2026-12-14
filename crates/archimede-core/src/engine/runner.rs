@@ -87,6 +87,8 @@ pub(crate) struct Inner {
     pub last_overlay: Mutex<Option<OpsOverlay>>,
     /// Provider AI (sostituibile: test con un `agy` finto).
     pub ai: std::sync::RwLock<Arc<dyn AiProvider>>,
+    /// Client GitHub per i log della CI (Fase 6), se autenticato.
+    pub github: std::sync::RwLock<Option<Arc<crate::adapters::github::api::GithubApi>>>,
     /// Ultimo stato del provider AI, con l'istante della verifica.
     pub ai_health: tokio::sync::Mutex<Option<(std::time::Instant, ProviderHealth)>>,
 }
@@ -277,7 +279,7 @@ impl Inner {
         list.push(open);
     }
 
-    fn clear_errors(&self, service_id: &str, slots: &[&str]) {
+    pub(crate) fn clear_errors(&self, service_id: &str, slots: &[&str]) {
         self.journal(|db| journal::clear_open_errors(db.connection(), service_id, slots));
         let mut errors = lock(&self.open_errors);
         if let Some(list) = errors.get_mut(service_id) {
@@ -730,6 +732,7 @@ async fn run_step(inner: Arc<Inner>, job: Arc<ActiveJob>, step_id: String) -> St
             StepAction::AiSession { .. } | StepAction::AiDiscard { .. } => {
                 ai_ops::execute(&ctx, &step.action).await
             }
+            StepAction::GithubCi { import } => super::github_ops::execute(&ctx, import).await,
         };
         drop(permit);
         match result {

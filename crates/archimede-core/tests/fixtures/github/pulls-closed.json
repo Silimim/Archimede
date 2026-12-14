@@ -1,0 +1,36 @@
+[
+  {
+    "number": 8,
+    "title": "Fase 5 — Antigravity headless: analisi e fix AI degli errori",
+    "state": "closed",
+    "draft": false,
+    "html_url": "https://github.com/acme/shop/pull/8",
+    "updated_at": "2026-12-14T16:36:27Z",
+    "user": {
+      "login": "acme-dev"
+    },
+    "head": {
+      "ref": "claude/fase-5-antigravity"
+    },
+    "base": {
+      "ref": "main"
+    }
+  },
+  {
+    "number": 7,
+    "title": "Fase 4: build e push Docker",
+    "state": "closed",
+    "draft": false,
+    "html_url": "https://github.com/acme/shop/pull/7",
+    "updated_at": "2026-12-14T13:37:47Z",
+    "user": {
+      "login": "acme-dev"
+    },
+    "head": {
+      "ref": "claude/fase-4-docker"
+    },
+    "base": {
+      "ref": "main"
+    }
+  }
+]

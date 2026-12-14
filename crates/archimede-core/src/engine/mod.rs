@@ -18,6 +18,7 @@ pub mod config;
 mod docker_ops;
 mod docker_plan;
 mod git_ops;
+mod github_ops;
 pub mod journal;
 pub mod model;
 pub mod plan;
@@ -40,9 +41,9 @@ pub use runner::{EngineEvent, EngineSink};
 
 use self::clock::{new_job_id, now_ms};
 use self::model::{
-    BranchAvailability, BranchUnion, ExecutionPolicy, JobPlan, JobRequest, JobStatus, JobSummary,
-    Operation, OperationKind, OpsOverlay, PlannedOutcome, ResolvedNode, Resource, RollbackTarget,
-    ServiceBranches, ServiceRef, ServiceResolver, StepData, StepStatus,
+    BranchAvailability, BranchUnion, CiImport, ExecutionPolicy, JobPlan, JobRequest, JobStatus,
+    JobSummary, Operation, OperationKind, OpsOverlay, PlannedOutcome, ResolvedNode, Resource,
+    RollbackTarget, ServiceBranches, ServiceRef, ServiceResolver, StepData, StepStatus,
 };
 use self::plan::{PlannedJob, plan_operation};
 use self::runner::{ActiveJob, Inner, lock};
@@ -51,6 +52,8 @@ use crate::adapters::ai::{AiProvider, AntigravityProvider, ProviderHealth};
 use crate::adapters::docker::settings::{KeyringStore, SecretStore};
 use crate::adapters::git::cli::stale_lock;
 use crate::adapters::git::inspect;
+use crate::adapters::github::api::GithubApi;
+use crate::adapters::github::monitor::CiFailure;
 use crate::logs::{LogLine, LogPage, LogStore, Redactor};
 use crate::{Database, Error, Result};
 
@@ -148,6 +151,7 @@ impl Engine {
             Resource::DockerBuild,
             Resource::DockerPush,
             Resource::Ai,
+            Resource::Github,
         ]
         .into_iter()
         .map(|r| (r, Arc::new(Semaphore::new(config.concurrency.of(r)))))
@@ -171,6 +175,7 @@ impl Engine {
             flush_scheduled: AtomicBool::new(false),
             last_overlay: Mutex::default(),
             ai: std::sync::RwLock::new(Arc::new(AntigravityProvider::new())),
+            github: std::sync::RwLock::new(None),
             ai_health: tokio::sync::Mutex::new(None),
         });
         let engine = Self { inner };
@@ -206,6 +211,12 @@ impl Engine {
             return Err(Error::invalid("ENGINE_STOPPED", "l'engine è in chiusura"));
         }
         let resolved = self.resolve(&request)?;
+        self.launch(resolved, Some(&request)).await
+    }
+
+    /// Avvia un job già risolto (da una richiesta della UI o, per la CI, dal monitor di
+    /// GitHub).
+    async fn launch(&self, resolved: Resolved, request: Option<&JobRequest>) -> Result<JobSummary> {
         let job_id = self.unique_job_id();
         let planned = self.preflight(&resolved, &job_id).await?;
         if let Some(reason) = planned.plan.blocked.clone() {
@@ -215,9 +226,11 @@ impl Engine {
         let is_ai = matches!(record.operation, Operation::Ai { .. });
 
         // Rollback e ripristino vengono annotati nel job di origine.
-        let followup = match (&request, &resolved.parent_id) {
-            (JobRequest::Rollback { .. }, Some(parent)) => Some((parent.clone(), true)),
-            (JobRequest::RestoreStashes { .. }, Some(parent)) => Some((parent.clone(), false)),
+        let followup = match (request, &resolved.parent_id) {
+            (Some(JobRequest::Rollback { .. }), Some(parent)) => Some((parent.clone(), true)),
+            (Some(JobRequest::RestoreStashes { .. }), Some(parent)) => {
+                Some((parent.clone(), false))
+            }
             _ => None,
         };
         {
@@ -457,6 +470,99 @@ impl Engine {
         tokio::task::spawn_blocking(move || branch_union(node))
             .await
             .map_err(|e| Error::invalid("INTERNAL_PANIC", e.to_string()))
+    }
+
+    /// Imposta (o toglie) il client GitHub usato per scaricare i log della CI.
+    pub fn set_github(&self, api: Option<Arc<GithubApi>>) {
+        *self
+            .inner
+            .github
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = api;
+    }
+
+    /// Importa i run di CI falliti di un servizio come errore `GH_CI_FAILED` (§10): un job
+    /// scarica i log dei job falliti, lo step fallisce con il report e l'errore resta
+    /// aperto sul servizio, analizzabile con lo stesso flusso AI degli altri.
+    ///
+    /// Restituisce `None` se lo stesso fallimento è già stato importato (anche in una
+    /// sessione precedente, o se l'errore è stato archiviato).
+    ///
+    /// # Errors
+    ///
+    /// Servizio inesistente; errori del database.
+    pub async fn import_ci_failure(&self, failure: CiFailure) -> Result<Option<JobSummary>> {
+        if failure.runs.is_empty() {
+            return Ok(None);
+        }
+        let key = failure.key();
+        let known = {
+            let db = lock(&self.inner.db);
+            journal::ci_import_exists(db.connection(), &key)?
+        };
+        if known {
+            return Ok(None);
+        }
+        let node = self.inner.resolver.resolve(&failure.service_id)?;
+        let Some(service) = node
+            .services
+            .into_iter()
+            .find(|s| s.id == failure.service_id)
+        else {
+            return Err(Error::not_found(
+                "NODE_NOT_FOUND",
+                format!("servizio {} non trovato", failure.service_id),
+            ));
+        };
+        let workflows: Vec<String> = failure
+            .runs
+            .iter()
+            .map(|r| format!("{} #{}", r.workflow, r.number))
+            .collect();
+        let resolved = Resolved {
+            title: format!(
+                "CI GitHub · {} · {}/{}",
+                workflows.join(", "),
+                service.project,
+                service.name
+            ),
+            operation: Operation::GithubCi {
+                import: Box::new(CiImport {
+                    owner: failure.owner.clone(),
+                    repo: failure.repo.clone(),
+                    branch: failure.branch.clone(),
+                    local_head: failure.local_head.clone(),
+                    runs: failure.runs.clone(),
+                }),
+            },
+            policy: ExecutionPolicy::ContinueOnError,
+            node_id: Some(service.id.clone()),
+            parent_id: None,
+            services: vec![service],
+        };
+        let summary = self.launch(resolved, None).await?;
+        {
+            let db = lock(&self.inner.db);
+            journal::record_ci_import(
+                db.connection(),
+                &key,
+                &failure.service_id,
+                &summary.id,
+                now_ms(),
+            )?;
+        }
+        Ok(Some(summary))
+    }
+
+    /// La CI del servizio è tornata verde: chiude l'errore `GH_CI_FAILED` aperto.
+    pub fn resolve_ci(&self, service_id: &str) {
+        let open = lock(&self.inner.open_errors)
+            .get(service_id)
+            .is_some_and(|list| list.iter().any(|e| e.slot == github_ops::SLOT));
+        if open {
+            self.inner.clear_errors(service_id, &[github_ops::SLOT]);
+            self.inner.flush_overlay();
+        }
     }
 
     /// Chiusura dell'app: niente più scritture nel journal (i job in corso restano
@@ -725,6 +831,12 @@ impl Engine {
             | JobRequest::AiDiscard { .. } => self.resolve_ai(request),
             JobRequest::RetryFailed { job_id } => {
                 let source = self.source_job(job_id)?;
+                if source.kind() == OperationKind::GithubCi {
+                    return Err(Error::invalid(
+                        "NOTHING_TO_RETRY",
+                        "un run di CI si riesegue da GitHub",
+                    ));
+                }
                 // Anche i servizi saltati perché una loro dipendenza è fallita.
                 let services = services_where(&source, |s| {
                     s.status == StepStatus::Failed || s.data.blocked_by.is_some()
@@ -945,6 +1057,9 @@ fn placeholder_action(operation: &Operation) -> StepAction {
         Operation::AiDiscard { session_id } => StepAction::AiDiscard {
             session_id: session_id.clone(),
         },
+        Operation::GithubCi { import } => StepAction::GithubCi {
+            import: import.clone(),
+        },
     }
 }
 
@@ -961,6 +1076,7 @@ fn placeholder_label(operation: &Operation) -> String {
             crate::adapters::ai::AiMode::Fix => "Fix AI".into(),
         },
         Operation::AiDiscard { .. } => "Scarta fix".into(),
+        Operation::GithubCi { .. } => "CI GitHub".into(),
     }
 }
 

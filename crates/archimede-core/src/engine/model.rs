@@ -96,6 +96,8 @@ pub enum Resource {
     DockerPush,
     /// Analisi AI (Fase 5).
     Ai,
+    /// API di GitHub (Fase 6: log dei run di CI falliti).
+    Github,
 }
 
 /// Cosa fare con un servizio con modifiche non committate (§7.1).
@@ -152,6 +154,8 @@ pub enum OperationKind {
     AiFix,
     /// Scarta un fix: ritorno al branch di partenza, branch di fix eliminato.
     AiDiscard,
+    /// Run di GitHub Actions fallito, importato come errore (Fase 6).
+    GithubCi,
 }
 
 /// Cosa fare con le immagini Docker (§7.3, §7.4).
@@ -299,6 +303,27 @@ pub enum Operation {
         /// Sessione.
         session_id: String,
     },
+    /// Importa i run di CI falliti di un branch come errore `GH_CI_FAILED` (Fase 6).
+    GithubCi {
+        /// Repository e run falliti.
+        import: Box<CiImport>,
+    },
+}
+
+/// Run di GitHub Actions falliti da importare (salvati nel journal).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CiImport {
+    /// Proprietario del repository.
+    pub owner: String,
+    /// Repository.
+    pub repo: String,
+    /// Branch.
+    pub branch: String,
+    /// HEAD locale al momento del controllo.
+    pub local_head: Option<String>,
+    /// Ultimi run falliti (uno per workflow).
+    pub runs: Vec<crate::adapters::github::model::CiRun>,
 }
 
 impl Operation {
@@ -320,6 +345,7 @@ impl Operation {
                 AiMode::Fix => OperationKind::AiFix,
             },
             Self::AiDiscard { .. } => OperationKind::AiDiscard,
+            Self::GithubCi { .. } => OperationKind::GithubCi,
         }
     }
 

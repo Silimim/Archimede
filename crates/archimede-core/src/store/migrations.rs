@@ -52,6 +52,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "ai",
         sql: include_str!("sql/0005_ai.sql"),
     },
+    Migration {
+        version: 6,
+        name: "github",
+        sql: include_str!("sql/0006_github.sql"),
+    },
 ];
 
 /// Esito di [`migrate`].

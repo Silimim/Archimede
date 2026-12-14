@@ -367,6 +367,42 @@ pub fn clear_open_errors(conn: &Connection, service_id: &str, slots: &[&str]) ->
     Ok(n)
 }
 
+/// Il fallimento della CI con questa chiave è già stato importato.
+///
+/// # Errors
+///
+/// Errori del database.
+pub fn ci_import_exists(conn: &Connection, key: &str) -> Result<bool> {
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM github_ci_imports WHERE key = ?1",
+            params![key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
+/// Registra l'import di un fallimento della CI.
+///
+/// # Errors
+///
+/// Errori del database.
+pub fn record_ci_import(
+    conn: &Connection,
+    key: &str,
+    service_id: &str,
+    job_id: &str,
+    created_at: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO github_ci_imports (key, service_id, job_id, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![key, service_id, job_id, created_at],
+    )?;
+    Ok(())
+}
+
 /// Archivia tutti gli errori dei servizi indicati.
 ///
 /// # Errors
