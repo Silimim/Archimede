@@ -1,0 +1,48 @@
+# op: build
+# exit: 1
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 168B done
+#1 DONE 0.0s
+
+#2 resolve image config for docker-image://docker.io/docker/dockerfile:1
+#2 DONE 0.5s
+
+#3 docker-image://docker.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+#3 resolve docker.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183 0.0s done
+#3 CACHED
+
+#4 [internal] load metadata for docker.io/library/alpine:3.20
+#4 DONE 0.2s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 2B done
+#5 DONE 0.0s
+
+#6 [stage-0 1/2] FROM docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+#6 resolve docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc 0.0s done
+#6 CACHED
+
+#7 [stage-0 2/2] RUN --mount=type=tmpfs,target=/t,size=1m dd if=/dev/zero of=/t/pieno bs=1M count=4
+#7 0.117 dd: error writing '/t/pieno': No space left on device
+#7 0.117 2+0 records in
+#7 0.117 1+0 records out
+#7 0.117 1048576 bytes (1.0MB) copied, 0.001066 seconds, 938.1MB/s
+#7 ERROR: process "/bin/sh -c dd if=/dev/zero of=/t/pieno bs=1M count=4" did not complete successfully: exit code: 1
+------
+ > [stage-0 2/2] RUN --mount=type=tmpfs,target=/t,size=1m dd if=/dev/zero of=/t/pieno bs=1M count=4:
+0.117 dd: error writing '/t/pieno': No space left on device
+0.117 2+0 records in
+0.117 1+0 records out
+0.117 1048576 bytes (1.0MB) copied, 0.001066 seconds, 938.1MB/s
+------
+Dockerfile:3
+--------------------
+   1 |     # syntax=docker/dockerfile:1
+   2 |     FROM alpine:3.20
+   3 | >>> RUN --mount=type=tmpfs,target=/t,size=1m dd if=/dev/zero of=/t/pieno bs=1M count=4
+   4 |     
+--------------------
+ERROR: failed to build: failed to solve: process "/bin/sh -c dd if=/dev/zero of=/t/pieno bs=1M count=4" did not complete successfully: exit code: 1

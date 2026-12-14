@@ -1,0 +1,6 @@
+# op: build
+# exit: 1
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+docker: unknown command: docker buildx
+
+Run 'docker --help' for more information

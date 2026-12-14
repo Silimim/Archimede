@@ -1,0 +1,21 @@
+# op: build
+# exit: 1
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 80B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/alpine:0.0.0-inesistente
+#2 ERROR: docker.io/library/alpine:0.0.0-inesistente: not found
+------
+ > [internal] load metadata for docker.io/library/alpine:0.0.0-inesistente:
+------
+Dockerfile:1
+--------------------
+   1 | >>> FROM alpine:0.0.0-inesistente
+   2 |     RUN echo mai
+   3 |     
+--------------------
+ERROR: failed to build: failed to solve: alpine:0.0.0-inesistente: failed to resolve source metadata for docker.io/library/alpine:0.0.0-inesistente: docker.io/library/alpine:0.0.0-inesistente: not found

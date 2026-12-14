@@ -139,6 +139,45 @@ pub enum OperationKind {
     Rollback,
     /// Ripristino degli stash automatici.
     RestoreStashes,
+    /// Build delle immagini Docker.
+    DockerBuild,
+    /// Push delle immagini già costruite.
+    DockerPush,
+    /// Build e push (il push di un'immagine parte appena la sua build riesce).
+    DockerBuildPush,
+}
+
+/// Cosa fare con le immagini Docker (§7.3, §7.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum DockerMode {
+    /// Solo build.
+    Build,
+    /// Solo push delle immagini già costruite per il commit corrente.
+    Push,
+    /// Build, poi push di ogni immagine appena la sua build riesce.
+    BuildPush,
+}
+
+impl DockerMode {
+    /// Comprende la build.
+    pub const fn builds(self) -> bool {
+        matches!(self, Self::Build | Self::BuildPush)
+    }
+
+    /// Comprende il push.
+    pub const fn pushes(self) -> bool {
+        matches!(self, Self::Push | Self::BuildPush)
+    }
+
+    /// Nome dell'operazione.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Build => "Build",
+            Self::Push => "Push",
+            Self::BuildPush => "Build & push",
+        }
+    }
 }
 
 /// Servizio su cui opera uno step.
@@ -172,6 +211,13 @@ pub trait ServiceResolver: Send + Sync {
     ///
     /// `NODE_NOT_FOUND` se il nodo non esiste.
     fn resolve(&self, node_id: &str) -> crate::Result<ResolvedNode>;
+
+    /// Target Docker dei servizi, con le impostazioni effettive del loro progetto (Fase
+    /// 4). Un servizio senza target o non più presente non compare.
+    fn docker_services(&self, services: &[ServiceRef]) -> Vec<crate::model::DockerServiceInfo> {
+        let _ = services;
+        Vec::new()
+    }
 }
 
 /// Ritorno di un servizio al suo stato di partenza.
@@ -231,6 +277,11 @@ pub enum Operation {
         /// `(servizio, messaggio dello stash)`.
         targets: Vec<RollbackTarget>,
     },
+    /// Build e/o push delle immagini Docker.
+    Docker {
+        /// Cosa fare.
+        mode: DockerMode,
+    },
 }
 
 impl Operation {
@@ -242,6 +293,11 @@ impl Operation {
             Self::SwitchBranch { .. } => OperationKind::SwitchBranch,
             Self::Rollback { .. } => OperationKind::Rollback,
             Self::RestoreStashes { .. } => OperationKind::RestoreStashes,
+            Self::Docker { mode } => match mode {
+                DockerMode::Build => OperationKind::DockerBuild,
+                DockerMode::Push => OperationKind::DockerPush,
+                DockerMode::BuildPush => OperationKind::DockerBuildPush,
+            },
         }
     }
 
@@ -313,6 +369,15 @@ pub enum JobRequest {
         /// Job che li ha creati.
         job_id: String,
     },
+    /// Build e/o push delle immagini Docker dei servizi del nodo.
+    Docker {
+        /// Nodo.
+        node_id: String,
+        /// Cosa fare.
+        mode: DockerMode,
+        /// Politica (default: continua sugli errori).
+        policy: Option<ExecutionPolicy>,
+    },
 }
 
 /// Esito di un controllo preliminare.
@@ -370,6 +435,24 @@ pub enum PlannedOutcome {
     },
 }
 
+/// Un'immagine Docker nel piano (anteprima del dialog).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedImage {
+    /// Target.
+    pub target: String,
+    /// Dockerfile, relativo al repository.
+    pub dockerfile: String,
+    /// Contesto, relativo al repository.
+    pub context: String,
+    /// Riferimenti completi prodotti (`registry/immagine:tag`).
+    pub references: Vec<String>,
+    /// Piattaforme (vuoto: quella del daemon).
+    pub platforms: Vec<String>,
+    /// Target costruiti prima di questo (`servizio/target`).
+    pub after: Vec<String>,
+}
+
 /// Piano per un servizio.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -384,6 +467,9 @@ pub struct ServicePlan {
     pub will_stash: bool,
     /// Controlli eseguiti.
     pub checks: Vec<PreflightCheck>,
+    /// Immagini Docker (solo per build e push).
+    #[serde(default)]
+    pub images: Vec<PlannedImage>,
     /// Esito previsto.
     pub outcome: PlannedOutcome,
 }
@@ -400,6 +486,12 @@ pub struct JobPlan {
     pub policy: ExecutionPolicy,
     /// Piano per servizio.
     pub services: Vec<ServicePlan>,
+    /// Controlli comuni a tutti i servizi (es. daemon Docker, buildx, spazio su disco).
+    #[serde(default)]
+    pub checks: Vec<PreflightCheck>,
+    /// Avvisi sul piano (es. dipendenze circolari tra le build).
+    #[serde(default)]
+    pub warnings: Vec<String>,
     /// Servizi che verranno eseguiti.
     pub runnable: u32,
     /// Il job non può partire: il motivo (es. preflight fallito con "tutto o niente").
@@ -420,6 +512,15 @@ pub struct StepData {
     pub stash: Option<String>,
     /// Lo stash è già stato ripristinato.
     pub stash_restored: bool,
+    /// Immagini pubblicate dal push (riferimenti completi).
+    #[serde(default)]
+    pub pushed: Vec<String>,
+    /// Digest dell'immagine pubblicata.
+    #[serde(default)]
+    pub digest: Option<String>,
+    /// Step non eseguito perché la sua dipendenza (questo step) non è riuscita.
+    #[serde(default)]
+    pub blocked_by: Option<String>,
 }
 
 /// Uno step come lo vede la UI.
@@ -562,7 +663,8 @@ pub struct JobSummary {
 pub struct OpenError {
     /// Servizio.
     pub service_id: String,
-    /// Tipo di operazione (`git_fetch`, `git_pull`, `git_branch`, `git_stash`).
+    /// Tipo di operazione (`git_fetch`, `git_pull`, `git_branch`, `git_stash`,
+    /// `docker_build`, `docker_push`).
     pub slot: String,
     /// Job.
     pub job_id: String,

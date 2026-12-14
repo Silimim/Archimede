@@ -8,6 +8,15 @@ import type { Group, Project, Service, Tree } from './workspace';
 
 const EMPTY: HealthCounts = { unknown: 0, idle: 0, running: 0, warning: 0, error: 0, analyzing: 0 };
 
+/** `archimede.toml` senza impostazioni Docker. */
+export const EMPTY_DOCKER_DEFAULTS = {
+  tagLatest: null,
+  tags: [],
+  platforms: [],
+  buildArgs: [],
+  secretBuildArgs: [],
+};
+
 const ORDER: Health[] = ['error', 'analyzing', 'running', 'warning', 'unknown', 'idle'];
 
 export function summary(
@@ -65,6 +74,7 @@ function service(
       buildArgs: [],
       platforms: ['linux/amd64'],
       source: { kind: 'dockerfile' },
+      dependsOn: [],
     })),
     health: summary({ [health]: 1 }, reasons),
   };
@@ -87,6 +97,7 @@ function project(name: string, services: Service[], groupId: string | null = nul
     color: null,
     icon: null,
     registry: null,
+    dockerDefaults: EMPTY_DOCKER_DEFAULTS,
     services,
     health: summary(counts, reasons),
   };

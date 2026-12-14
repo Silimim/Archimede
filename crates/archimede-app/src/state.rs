@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use archimede_core::discovery::Workspace;
-use archimede_core::engine::model::{JobStatus, JobSummary, OpsOverlay, StepStatus};
+use archimede_core::engine::model::{JobStatus, JobSummary, OpsOverlay, Resource, StepStatus};
 use archimede_core::engine::{Engine, EngineConfig, EngineEvent, EngineSink};
 use archimede_core::logging::{self, LogGuard};
 use archimede_core::model::WorkspaceEvent;
@@ -191,12 +191,16 @@ fn on_engine_event(app: &OnceLock<AppHandle>, tx: &Sender<WorkspaceTask>, event:
             }
         }
         EngineEvent::JobFinished(summary) => {
+            // Build e push non cambiano lo stato git: niente da rileggere.
             let paths: BTreeSet<String> = summary
                 .steps
                 .iter()
+                .filter(|s| s.resource == Resource::Git)
                 .map(|s| s.service.path.clone())
                 .collect();
-            let _ = tx.send(WorkspaceTask::RefreshGit(paths.into_iter().collect()));
+            if !paths.is_empty() {
+                let _ = tx.send(WorkspaceTask::RefreshGit(paths.into_iter().collect()));
+            }
             let Some(handle) = app.get() else {
                 return;
             };

@@ -18,6 +18,7 @@ import {
   type JobRequest,
 } from '../jobs';
 import { call } from '../workspace';
+import { tools } from './tools.svelte';
 import { ui } from './ui.svelte';
 
 export type Outcome<T = void> = { ok: true; data: T } | { ok: false; error: CommandError };
@@ -90,6 +91,8 @@ export class JobsStore {
 
   #finished(job: Job): void {
     this.apply(job);
+    // Un job Docker può aver trovato il daemon fermo (o di nuovo attivo).
+    if (job.kind.startsWith('docker')) void tools.refreshDocker();
     const failed = job.counts.failed;
     if (job.status === 'succeeded') {
       ui.notify(t('jobToast.succeeded', { title: job.title }), 'success');

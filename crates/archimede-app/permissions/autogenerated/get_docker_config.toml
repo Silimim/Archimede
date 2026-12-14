@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-docker-config"
+description = "Enables the get_docker_config command without any pre-configured scope."
+commands.allow = ["get_docker_config"]
+
+[[permission]]
+identifier = "deny-get-docker-config"
+description = "Denies the get_docker_config command without any pre-configured scope."
+commands.deny = ["get_docker_config"]

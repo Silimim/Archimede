@@ -2,8 +2,8 @@
  * Azioni del menu contestuale per livello (§6.2) e loro disponibilità.
  *
  * Ogni azione si applica a tutti i servizi discendenti del nodo. Quelle delle fasi
- * successive (Docker, AI, editor/terminale) sono presenti ma disabilitate, sempre con il
- * motivo; organizzazione, apertura, operazioni git e log dei job sono attive.
+ * successive (AI, editor/terminale) sono presenti ma disabilitate, sempre con il motivo;
+ * organizzazione, apertura, operazioni git e Docker e log dei job sono attive.
  */
 import type { ToolId } from '../bindings';
 import type { NodeRef } from '../canvas/scene';
@@ -18,6 +18,7 @@ export type ActionId =
   | 'dockerBuild'
   | 'dockerPush'
   | 'dockerBuildPush'
+  | 'dockerConfig'
   | 'retryFailed'
   | 'analyze'
   | 'openEditor'
@@ -49,6 +50,8 @@ export interface MenuEntry {
 export interface ActionContext {
   tree: Tree;
   tool: (id: ToolId) => ToolHealth;
+  /** buildx manca (le build non sono possibili, il push sì). */
+  buildxMissing?: boolean;
   /** Job noti per i servizi indicati (assente: nessun job). */
   jobs?: {
     /** C'è un job concluso con step falliti da riprovare. */
@@ -96,7 +99,7 @@ function serviceIds(ref: NodeRef, ctx: ActionContext): Set<string> {
   return new Set(descendantServices(ref, ctx.tree).map((s) => s.id));
 }
 
-function dockerReason(ref: NodeRef, ctx: ActionContext): string {
+function dockerReason(ref: NodeRef, ctx: ActionContext): string | null {
   if (descendantServices(ref, ctx.tree).every((s) => s.dockerTargets.length === 0)) {
     return t('reason.noDockerfile');
   }
@@ -106,8 +109,12 @@ function dockerReason(ref: NodeRef, ctx: ActionContext): string {
     case 'stopped':
       return t('reason.dockerStopped');
     default:
-      return t('reason.dockerSoon');
+      return null;
   }
+}
+
+function dockerBuildReason(ref: NodeRef, ctx: ActionContext): string | null {
+  return dockerReason(ref, ctx) ?? (ctx.buildxMissing ? t('reason.buildxMissing') : null);
 }
 
 function project(ref: NodeRef): Project | null {
@@ -137,7 +144,7 @@ const DEFINITIONS: readonly Definition[] = [
     icon: 'build',
     levels: ALL,
     label: () => 'action.dockerBuild',
-    check: dockerReason,
+    check: dockerBuildReason,
   },
   {
     id: 'dockerPush',
@@ -153,7 +160,15 @@ const DEFINITIONS: readonly Definition[] = [
     icon: 'rocket',
     levels: ALL,
     label: () => 'action.dockerBuildPush',
-    check: dockerReason,
+    check: dockerBuildReason,
+  },
+  {
+    id: 'dockerConfig',
+    section: 'docker',
+    icon: 'docker',
+    levels: ['project', 'service'],
+    label: (k) => (k === 'service' ? 'action.dockerConfigProject' : 'action.dockerConfig'),
+    check: () => null,
   },
   {
     id: 'retryFailed',
@@ -345,3 +360,10 @@ export const IMMEDIATE: ReadonlySet<ActionId> = new Set([
 
 /** Azioni con il dialog delle operazioni git (anteprima e conferma). */
 export const GIT_DIALOG: ReadonlySet<ActionId> = new Set(['switchBranch', 'pull']);
+
+/** Azioni con il dialog delle operazioni Docker (immagini, tag e preflight). */
+export const DOCKER_DIALOG: ReadonlySet<ActionId> = new Set([
+  'dockerBuild',
+  'dockerPush',
+  'dockerBuildPush',
+]);

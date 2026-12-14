@@ -229,6 +229,7 @@ fn r3_monorepo_keeps_all_targets_on_one_service() {
             build_args: vec![],
             platforms: vec![],
             source: DockerTargetSource::Dockerfile,
+            depends_on: Vec::new(),
         });
     }
     let t = tree(vec![mono], vec![], &OverrideSet::default());

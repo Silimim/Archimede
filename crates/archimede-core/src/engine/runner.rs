@@ -15,19 +15,21 @@ use tokio_util::sync::CancellationToken;
 
 use super::clock::{format_utc, now_ms, random_unit};
 use super::config::EngineConfig;
+use super::docker_ops;
 use super::git_ops;
 use super::journal;
 use super::model::{
     ExecutionPolicy, JobStatus, JobSummary, OpenError, OpsOverlay, Resource, ServiceRef,
     ServiceResolver, StepData, StepStatus,
 };
-use super::steps::{JobRecord, StepAction, StepRecord};
+use super::steps::{JobRecord, RepoAccess, StepAction, StepRecord};
 use crate::Database;
+use crate::adapters::docker::settings::SecretStore;
 use crate::adapters::git::cli::{GitCli, stale_lock};
 use crate::adapters::git::inspect;
 use crate::errors::report::{ErrorReport, excerpt, format_ms};
 use crate::errors::{OpError, codes};
-use crate::logs::{JobLogs, LogStore, StepLog, Stream};
+use crate::logs::{JobLogs, LogStore, Redactor, StepLog, Stream};
 use crate::process::{self, LineSink, ProcessEnd, ProcessOutput, ProcessSpec};
 
 /// Intervallo di raccolta degli aggiornamenti verso la UI.
@@ -66,10 +68,12 @@ pub(crate) struct Inner {
     pub config: EngineConfig,
     pub logs: LogStore,
     pub resolver: Arc<dyn ServiceResolver>,
+    pub secrets: Arc<dyn SecretStore>,
+    pub data_dir: std::path::PathBuf,
     pub sink: EngineSink,
     pub rt: Handle,
     pub semaphores: HashMap<Resource, Arc<Semaphore>>,
-    pub repo_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    pub repo_locks: Mutex<HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
     pub active: Mutex<HashMap<String, Arc<ActiveJob>>>,
     pub open_errors: Mutex<BTreeMap<String, Vec<OpenError>>>,
     pub git: tokio::sync::Mutex<Option<GitCli>>,
@@ -107,7 +111,7 @@ impl Inner {
         Ok(git)
     }
 
-    fn repo_lock(&self, service_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    fn repo_lock(&self, service_id: &str) -> Arc<tokio::sync::RwLock<()>> {
         Arc::clone(
             lock(&self.repo_locks)
                 .entry(service_id.to_owned())
@@ -292,6 +296,15 @@ impl Inner {
     }
 }
 
+/// Programma eseguito da uno step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tool {
+    /// `git`: un processo interrotto può lasciare `index.lock`.
+    Git,
+    /// `docker`.
+    Docker,
+}
+
 /// Contesto di esecuzione di un tentativo di uno step.
 pub(crate) struct StepContext {
     pub inner: Arc<Inner>,
@@ -302,6 +315,10 @@ pub(crate) struct StepContext {
     pub cancel: CancellationToken,
     pub timeout: Duration,
     pub git: Option<GitCli>,
+    /// Redazione di questo step (con i segreti dei build arg).
+    pub redactor: Redactor,
+    /// Programma (per il codice di "non trovato" e la pulizia dei lock).
+    pub tool: Tool,
 }
 
 struct LogSink(Arc<StepLog>);
@@ -340,13 +357,16 @@ impl StepContext {
     /// timeout, annullamento o terminazione esterna; un exit code diverso da zero è un
     /// `Ok` da classificare.
     pub async fn run(&self, spec: ProcessSpec) -> Result<ProcessOutput, OpError> {
-        let redactor = self.inner.logs.redactor();
+        let redactor = &self.redactor;
         let command = redactor.redact(&spec.display()).into_owned();
         self.log.system(&format!("$ {command}"));
         let sink: Arc<dyn LineSink> = Arc::new(LogSink(Arc::clone(&self.log)));
         let mut out = process::run(&spec, sink, &self.cancel).await.map_err(|e| {
             let code = if e.kind() == std::io::ErrorKind::NotFound {
-                codes::ENV_GIT_MISSING
+                match self.tool {
+                    Tool::Git => codes::ENV_GIT_MISSING,
+                    Tool::Docker => codes::ENV_DOCKER_MISSING,
+                }
             } else {
                 codes::PROCESS_SPAWN_FAILED
             };
@@ -360,7 +380,7 @@ impl StepContext {
             .iter()
             .map(|l| redactor.redact(l).into_owned())
             .collect();
-        if out.interrupted() {
+        if out.interrupted() && self.tool == Tool::Git {
             self.cleanup_lock(out.started_at).await;
         }
         let duration = format_ms(u64::try_from(out.duration.as_millis()).unwrap_or(u64::MAX));
@@ -424,7 +444,8 @@ pub(crate) async fn drive(inner: Arc<Inner>, job: Arc<ActiveJob>) {
     let mut halted = false;
     let mut cancel_seen = false;
     loop {
-        let ready: Vec<(String, bool)> = {
+        // Step pronti, con la prima dipendenza non riuscita (se c'è).
+        let ready: Vec<(String, Option<(String, String)>)> = {
             let record = lock(&job.record);
             record
                 .steps
@@ -434,16 +455,17 @@ pub(crate) async fn drive(inner: Arc<Inner>, job: Arc<ActiveJob>) {
                     let deps: Vec<&StepRecord> =
                         s.depends_on.iter().filter_map(|d| record.step(d)).collect();
                     deps.iter().all(|d| d.status.is_terminal()).then(|| {
-                        (
-                            s.id.clone(),
-                            deps.iter().all(|d| d.status == StepStatus::Succeeded),
-                        )
+                        let failed = deps
+                            .iter()
+                            .find(|d| d.status != StepStatus::Succeeded)
+                            .map(|d| (d.id.clone(), dependency_name(s, d)));
+                        (s.id.clone(), failed)
                     })
                 })
                 .collect()
         };
         let progressed = !ready.is_empty();
-        for (step_id, deps_ok) in ready {
+        for (step_id, failed_dep) in ready {
             if job.cancel.is_cancelled() {
                 inner.finish_step(
                     &job,
@@ -460,14 +482,13 @@ pub(crate) async fn drive(inner: Arc<Inner>, job: Arc<ActiveJob>) {
                     Some("non eseguito: un altro step è fallito (fail fast)".into()),
                     None,
                 );
-            } else if !deps_ok {
-                inner.finish_step(
-                    &job,
-                    &step_id,
-                    StepStatus::Skipped,
-                    Some("saltato: lo step precedente non è riuscito".into()),
-                    None,
-                );
+            } else if let Some((dep_id, dep_name)) = failed_dep {
+                inner.update_step(&job, &step_id, |s| {
+                    s.status = StepStatus::Skipped;
+                    s.note = Some(format!("saltato: {dep_name} non è riuscito"));
+                    s.data.blocked_by = Some(dep_id);
+                    s.finished_at = Some(now_ms());
+                });
             } else {
                 inner.update_step(&job, &step_id, |s| s.status = StepStatus::Queued);
                 let handle = set.spawn(run_step(
@@ -536,6 +557,15 @@ pub(crate) async fn drive(inner: Arc<Inner>, job: Arc<ActiveJob>) {
     finalize(inner, job).await;
 }
 
+/// Come chiamare la dipendenza non riuscita nella nota dello step saltato.
+fn dependency_name(step: &StepRecord, dep: &StepRecord) -> String {
+    if dep.service.id == step.service.id {
+        "lo step precedente".to_owned()
+    } else {
+        format!("«{}» di {}", dep.label, dep.service.name)
+    }
+}
+
 fn panic_message(err: tokio::task::JoinError) -> String {
     if !err.is_panic() {
         return "task interrotto".to_owned();
@@ -570,12 +600,28 @@ async fn run_step(inner: Arc<Inner>, job: Arc<ActiveJob>, step_id: String) -> St
 
     let resource = step.action.resource();
     let timeout = inner.config.timeouts.of(resource);
+    // Git modifica il repository (accesso esclusivo); le build lo leggono (accesso
+    // condiviso: più build dello stesso repository insieme); il push non lo tocca.
     let repo_lock = inner.repo_lock(&step.service.id);
-    let _repo = tokio::select! {
-        guard = repo_lock.lock_owned() => guard,
-        () = cancel.cancelled() => return cancelled(&inner),
+    let _repo: Option<Box<dyn Send>> = match step.action.repo_access() {
+        RepoAccess::Exclusive => tokio::select! {
+            guard = Arc::clone(&repo_lock).write_owned() => Some(Box::new(guard)),
+            () = cancel.cancelled() => return cancelled(&inner),
+        },
+        RepoAccess::Shared => tokio::select! {
+            guard = Arc::clone(&repo_lock).read_owned() => Some(Box::new(guard)),
+            () = cancel.cancelled() => return cancelled(&inner),
+        },
+        RepoAccess::None => None,
     };
-    let git = inner.git_cli().await.ok();
+    let tool = match &step.action {
+        StepAction::DockerBuild { .. } | StepAction::DockerPush { .. } => Tool::Docker,
+        _ => Tool::Git,
+    };
+    let git = match tool {
+        Tool::Git => inner.git_cli().await.ok(),
+        Tool::Docker => None,
+    };
     let semaphore = inner
         .semaphores
         .get(&resource)
@@ -594,10 +640,23 @@ async fn run_step(inner: Arc<Inner>, job: Arc<ActiveJob>, step_id: String) -> St
             s.attempts = attempt;
             s.started_at.get_or_insert_with(now_ms);
         });
-        let log = match job
-            .logs
-            .step(&step_id, attempt, inner.logs.redactor().clone())
-        {
+        // I valori segreti dei build arg (letti ora, mai salvati) sono redatti nei log.
+        let (secret_env, redactor) = match &step.action {
+            StepAction::DockerBuild {
+                project_id,
+                build_args,
+                ..
+            } => {
+                let env = docker_ops::secret_values(&inner, project_id, build_args).await;
+                let redactor = inner
+                    .logs
+                    .redactor()
+                    .with_secrets(env.iter().map(|(_, v)| v.as_str()));
+                (env, redactor)
+            }
+            _ => (Vec::new(), inner.logs.redactor().clone()),
+        };
+        let log = match job.logs.step(&step_id, attempt, redactor.clone()) {
             Ok(log) => log,
             Err(err) => {
                 let error = OpError::new(codes::INTERNAL_IO).with_detail(err.to_string());
@@ -625,12 +684,17 @@ async fn run_step(inner: Arc<Inner>, job: Arc<ActiveJob>, step_id: String) -> St
             cancel: cancel.clone(),
             timeout,
             git: git.clone(),
+            redactor,
+            tool,
         };
         let result = match &step.action {
             StepAction::GitFetch
             | StepAction::GitPull
             | StepAction::GitSwitch { .. }
             | StepAction::GitRestoreStash { .. } => git_ops::execute(&ctx, &step.action).await,
+            StepAction::DockerBuild { .. } | StepAction::DockerPush { .. } => {
+                docker_ops::execute(&ctx, &step.action, &secret_env).await
+            }
         };
         drop(permit);
         match result {
@@ -725,11 +789,23 @@ pub(crate) async fn finalize(inner: Arc<Inner>, job: Arc<ActiveJob>) -> JobSumma
 
     // Report Markdown degli step falliti, accanto al log (§8.6), poi compressione.
     let git = inner.git_cli().await.ok();
+    let docker_failed = record.steps.iter().any(|s| {
+        s.status == StepStatus::Failed
+            && matches!(
+                s.action.resource(),
+                Resource::DockerBuild | Resource::DockerPush
+            )
+    });
+    let docker_tools = if docker_failed {
+        docker_ops::describe_tools().await
+    } else {
+        Vec::new()
+    };
     let reports_inner = Arc::clone(&inner);
     let reports_record = record.clone();
     let _ = tokio::task::spawn_blocking(move || {
         reports_inner.logs.finish_job(&reports_record.id);
-        write_reports(&reports_inner, &reports_record, git.as_ref());
+        write_reports(&reports_inner, &reports_record, git.as_ref(), &docker_tools);
     })
     .await;
 
@@ -741,11 +817,12 @@ pub(crate) async fn finalize(inner: Arc<Inner>, job: Arc<ActiveJob>) -> JobSumma
     summary
 }
 
-fn write_reports(inner: &Inner, record: &JobRecord, git: Option<&GitCli>) {
+fn write_reports(inner: &Inner, record: &JobRecord, git: Option<&GitCli>, docker: &[String]) {
     let mut tools = Vec::new();
     if let Some(git) = git {
         tools.push(git.describe());
     }
+    tools.extend(docker.iter().cloned());
     tools.push(format!(
         "{} {}",
         std::env::consts::OS,

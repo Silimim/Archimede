@@ -80,6 +80,23 @@ export const commands = {
 	listBranches: (nodeId: string, options?: InvokeOptions) => typedError<BranchUnion_Serialize, CommandError>(__TAURI_INVOKE("list_branches", { nodeId }, options)),
 	/** Apre la cartella dei log di un job nel file manager. */
 	openJobFolder: (jobId: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("open_job_folder", { jobId }, options)),
+	/**
+	 * Stato di Docker per la barra superiore: CLI, daemon (letto con l'API) e buildx.
+	 * Chiamato all'avvio, al ritorno del focus e su richiesta: nessun polling.
+	 */
+	dockerStatus: (options?: InvokeOptions) => typedError<DockerStatus_Serialize, CommandError>(__TAURI_INVOKE("docker_status", undefined, options)),
+	/**
+	 * Configurazione Docker di un progetto: impostazioni della UI, valori di
+	 * `archimede.toml`, target con le impostazioni effettive e i tag che verrebbero
+	 * prodotti. Dei build arg segreti si dice solo se hanno un valore nel keyring.
+	 */
+	getDockerConfig: (projectId: string, options?: InvokeOptions) => typedError<DockerConfigView_Serialize, CommandError>(__TAURI_INVOKE("get_docker_config", { projectId }, options)),
+	/**
+	 * Salva le impostazioni Docker della UI di un progetto. I valori dei build arg segreti
+	 * (`secretValues`, per nome) vanno solo nel keyring di sistema; una stringa vuota
+	 * elimina il valore salvato.
+	 */
+	setDockerConfig: (projectId: string, settings: DockerSettings_Deserialize, secretValues: { [key in string]: string }, options?: InvokeOptions) => typedError<DockerConfigView_Serialize, CommandError>(__TAURI_INVOKE("set_docker_config", { projectId, settings, secretValues }, options)),
 };
 
 /** Events */
@@ -183,6 +200,29 @@ export type BranchUnion_Serialize = {
 /**  Argomento di build (`--build-arg`). */
 export type BuildArg = BuildArg_Serialize | BuildArg_Deserialize;
 
+/**  Build arg impostato nella UI. */
+export type BuildArgSetting = BuildArgSetting_Serialize | BuildArgSetting_Deserialize;
+
+/**  Build arg impostato nella UI. */
+export type BuildArgSetting_Deserialize = {
+	/**  Nome (`[A-Za-z_][A-Za-z0-9_]*`). */
+	name: string,
+	/**  Valore in chiaro (sempre assente per i segreti). */
+	value?: string | null,
+	/**  Segreto: valore nel keyring, passato a docker via ambiente e redatto nei log. */
+	secret: boolean,
+};
+
+/**  Build arg impostato nella UI. */
+export type BuildArgSetting_Serialize = {
+	/**  Nome (`[A-Za-z_][A-Za-z0-9_]*`). */
+	name: string,
+	/**  Valore in chiaro (sempre assente per i segreti). */
+	value: string | null,
+	/**  Segreto: valore nel keyring, passato a docker via ambiente e redatto nei log. */
+	secret: boolean,
+};
+
 /**  Argomento di build (`--build-arg`). */
 export type BuildArg_Deserialize = {
 	/**  Nome. */
@@ -216,6 +256,41 @@ export type CommandError = {
 	message: string,
 };
 
+/**  Stato del daemon letto con bollard. */
+export type DaemonProbe = DaemonProbe_Serialize | DaemonProbe_Deserialize;
+
+/**  Stato del daemon letto con bollard. */
+export type DaemonProbe_Deserialize = {
+	/**  Il daemon risponde. */
+	reachable: boolean,
+	/**  Versione del server (`29.1.2`). */
+	version?: string | null,
+	/**  Versione dell'API. */
+	apiVersion?: string | null,
+	/**  Sistema e architettura del daemon (`linux/amd64`). */
+	platform?: string | null,
+	/**  Cartella dei dati del daemon (`/var/lib/docker`). */
+	rootDir?: string | null,
+	/**  Motivo, se non risponde. */
+	error?: string | null,
+};
+
+/**  Stato del daemon letto con bollard. */
+export type DaemonProbe_Serialize = {
+	/**  Il daemon risponde. */
+	reachable: boolean,
+	/**  Versione del server (`29.1.2`). */
+	version: string | null,
+	/**  Versione dell'API. */
+	apiVersion: string | null,
+	/**  Sistema e architettura del daemon (`linux/amd64`). */
+	platform: string | null,
+	/**  Cartella dei dati del daemon (`/var/lib/docker`). */
+	rootDir: string | null,
+	/**  Motivo, se non risponde. */
+	error: string | null,
+};
+
 /**  Stato del demone Docker, ricavato senza lanciare processi. */
 export type DaemonState = 
 /**  Il socket (o la named pipe) del demone esiste. */
@@ -235,6 +310,172 @@ export type DirtyPolicy =
 "skip" | 
 /**  Si procede: git rifiuta da solo se le modifiche sarebbero sovrascritte. */
 "proceed";
+
+/**  Configurazione Docker di un progetto per il dialog delle impostazioni. */
+export type DockerConfigView = DockerConfigView_Serialize | DockerConfigView_Deserialize;
+
+/**  Configurazione Docker di un progetto per il dialog delle impostazioni. */
+export type DockerConfigView_Deserialize = {
+	/**  Progetto. */
+	projectId: string,
+	/**  Nome del progetto. */
+	projectName: string,
+	/**  Impostazioni scelte nella UI (senza valori segreti). */
+	settings: DockerSettings_Deserialize,
+	/**  Build arg segreti con un valore salvato nel keyring. */
+	storedSecrets: string[],
+	/**  Il keyring di sistema non è disponibile (motivo). */
+	keyringError?: string | null,
+	/**  Registry di `archimede.toml`. */
+	configRegistry?: string | null,
+	/**  Altre impostazioni di `archimede.toml`. */
+	configDefaults: DockerDefaults_Deserialize,
+	/**  Target dei servizi con le impostazioni effettive. */
+	targets: TargetPreview_Deserialize[],
+};
+
+/**  Configurazione Docker di un progetto per il dialog delle impostazioni. */
+export type DockerConfigView_Serialize = {
+	/**  Progetto. */
+	projectId: string,
+	/**  Nome del progetto. */
+	projectName: string,
+	/**  Impostazioni scelte nella UI (senza valori segreti). */
+	settings: DockerSettings_Serialize,
+	/**  Build arg segreti con un valore salvato nel keyring. */
+	storedSecrets: string[],
+	/**  Il keyring di sistema non è disponibile (motivo). */
+	keyringError: string | null,
+	/**  Registry di `archimede.toml`. */
+	configRegistry: string | null,
+	/**  Altre impostazioni di `archimede.toml`. */
+	configDefaults: DockerDefaults_Serialize,
+	/**  Target dei servizi con le impostazioni effettive. */
+	targets: TargetPreview_Serialize[],
+};
+
+/**  Impostazioni Docker dichiarate in `archimede.toml` (sezione `[project]`). */
+export type DockerDefaults = DockerDefaults_Serialize | DockerDefaults_Deserialize;
+
+/**  Impostazioni Docker dichiarate in `archimede.toml` (sezione `[project]`). */
+export type DockerDefaults_Deserialize = {
+	/**  `tag_latest`. */
+	tagLatest?: boolean | null,
+	/**  `tags`: tag aggiuntivi. */
+	tags?: string[],
+	/**  `platforms`. */
+	platforms?: string[],
+	/**  `[project.build_args]`. */
+	buildArgs?: BuildArg_Deserialize[],
+	/**
+	 *  `secret_build_args`: nomi dei build arg segreti (valore dal keyring o
+	 *  dall'ambiente).
+	 */
+	secretBuildArgs?: string[],
+};
+
+/**  Impostazioni Docker dichiarate in `archimede.toml` (sezione `[project]`). */
+export type DockerDefaults_Serialize = {
+	/**  `tag_latest`. */
+	tagLatest: boolean | null,
+	/**  `tags`: tag aggiuntivi. */
+	tags: string[],
+	/**  `platforms`. */
+	platforms: string[],
+	/**  `[project.build_args]`. */
+	buildArgs: BuildArg_Serialize[],
+	/**
+	 *  `secret_build_args`: nomi dei build arg segreti (valore dal keyring o
+	 *  dall'ambiente).
+	 */
+	secretBuildArgs: string[],
+};
+
+/**  Cosa fare con le immagini Docker (§7.3, §7.4). */
+export type DockerMode = 
+/**  Solo build. */
+"build" | 
+/**  Solo push delle immagini già costruite per il commit corrente. */
+"push" | 
+/**  Build, poi push di ogni immagine appena la sua build riesce. */
+"build_push";
+
+/**
+ *  Impostazioni Docker di un progetto scelte nella UI (§5.4: la precedenza è **override
+ *  UI > `archimede.toml` > rilevamento automatico**). Un campo assente lascia decidere al
+ *  livello successivo. I valori dei build arg segreti non stanno qui: vanno nel keyring
+ *  di sistema (§13) e qui resta solo il nome.
+ */
+export type DockerSettings = DockerSettings_Serialize | DockerSettings_Deserialize;
+
+/**
+ *  Impostazioni Docker di un progetto scelte nella UI (§5.4: la precedenza è **override
+ *  UI > `archimede.toml` > rilevamento automatico**). Un campo assente lascia decidere al
+ *  livello successivo. I valori dei build arg segreti non stanno qui: vanno nel keyring
+ *  di sistema (§13) e qui resta solo il nome.
+ */
+export type DockerSettings_Deserialize = {
+	/**  Registry (es. `ghcr.io/acme`, `localhost:5000`). Nessun default globale (D1). */
+	registry?: string | null,
+	/**  Aggiunge il tag `latest` (D2). */
+	tagLatest?: boolean | null,
+	/**  Tag aggiuntivi fissi (es. `stable`). */
+	extraTags?: string[] | null,
+	/**  Piattaforme di build per tutti i target del progetto (es. `linux/amd64`). */
+	platforms?: string[] | null,
+	/**  Build arg aggiunti o sovrascritti (per nome). */
+	buildArgs?: BuildArgSetting_Deserialize[],
+	/**  Nome dell'immagine per target. */
+	images?: ImageOverride[],
+};
+
+/**
+ *  Impostazioni Docker di un progetto scelte nella UI (§5.4: la precedenza è **override
+ *  UI > `archimede.toml` > rilevamento automatico**). Un campo assente lascia decidere al
+ *  livello successivo. I valori dei build arg segreti non stanno qui: vanno nel keyring
+ *  di sistema (§13) e qui resta solo il nome.
+ */
+export type DockerSettings_Serialize = {
+	/**  Registry (es. `ghcr.io/acme`, `localhost:5000`). Nessun default globale (D1). */
+	registry: string | null,
+	/**  Aggiunge il tag `latest` (D2). */
+	tagLatest: boolean | null,
+	/**  Tag aggiuntivi fissi (es. `stable`). */
+	extraTags: string[] | null,
+	/**  Piattaforme di build per tutti i target del progetto (es. `linux/amd64`). */
+	platforms: string[] | null,
+	/**  Build arg aggiunti o sovrascritti (per nome). */
+	buildArgs: BuildArgSetting_Serialize[],
+	/**  Nome dell'immagine per target. */
+	images: ImageOverride[],
+};
+
+/**  Stato di Docker per la barra superiore (§6.1, §6.4). */
+export type DockerStatus = DockerStatus_Serialize | DockerStatus_Deserialize;
+
+/**  Stato di Docker per la barra superiore (§6.1, §6.4). */
+export type DockerStatus_Deserialize = {
+	/**  Percorso della CLI, se trovata. */
+	cli?: string | null,
+	/**  Stato del daemon. */
+	daemon: DaemonProbe_Deserialize,
+	/**  Versione di buildx, se disponibile. */
+	buildx?: string | null,
+	/**  Motivo per cui buildx non è disponibile. */
+	buildxError?: string | null,
+};
+
+/**  Stato di Docker per la barra superiore (§6.1, §6.4). */
+export type DockerStatus_Serialize = {
+	/**  Percorso della CLI, se trovata. */
+	cli: string | null,
+	/**  Stato del daemon. */
+	daemon: DaemonProbe_Serialize,
+	/**  Versione di buildx, se disponibile. */
+	buildx: string | null,
+	/**  Motivo per cui buildx non è disponibile. */
+	buildxError: string | null,
+};
 
 /**
  *  Un'immagine Docker costruibile dal servizio.
@@ -280,6 +521,11 @@ export type DockerTarget_Deserialize = {
 	platforms: string[],
 	/**  Da dove proviene il target. */
 	source: DockerTargetSource,
+	/**
+	 *  Servizi compose da costruire prima di questo (`depends_on`), per l'ordine delle
+	 *  build (§7.3).
+	 */
+	dependsOn?: string[],
 };
 
 /**
@@ -303,6 +549,38 @@ export type DockerTarget_Serialize = {
 	platforms: string[],
 	/**  Da dove proviene il target. */
 	source: DockerTargetSource,
+	/**
+	 *  Servizi compose da costruire prima di questo (`depends_on`), per l'ordine delle
+	 *  build (§7.3).
+	 */
+	dependsOn: string[],
+};
+
+/**  Build arg effettivo di un target. */
+export type EffectiveBuildArg = EffectiveBuildArg_Serialize | EffectiveBuildArg_Deserialize;
+
+/**  Build arg effettivo di un target. */
+export type EffectiveBuildArg_Deserialize = {
+	/**  Nome. */
+	name: string,
+	/**  Valore in chiaro (assente per i segreti e per quelli ereditati dall'ambiente). */
+	value?: string | null,
+	/**  Segreto. */
+	secret: boolean,
+	/**  Origine. */
+	source: SettingSource,
+};
+
+/**  Build arg effettivo di un target. */
+export type EffectiveBuildArg_Serialize = {
+	/**  Nome. */
+	name: string,
+	/**  Valore in chiaro (assente per i segreti e per quelli ereditati dall'ambiente). */
+	value: string | null,
+	/**  Segreto. */
+	secret: boolean,
+	/**  Origine. */
+	source: SettingSource,
 };
 
 /**  Categoria di un errore (§8.3). */
@@ -325,6 +603,29 @@ export type ErrorCategory =
 "USER" | 
 /**  Bug o guasti interni di Archimede. */
 "INTERNAL";
+
+/**  Dove è fallita un'operazione (es. lo step di BuildKit e la riga del Dockerfile, §8.6). */
+export type ErrorLocation = ErrorLocation_Serialize | ErrorLocation_Deserialize;
+
+/**  Dove è fallita un'operazione (es. lo step di BuildKit e la riga del Dockerfile, §8.6). */
+export type ErrorLocation_Deserialize = {
+	/**  Step fallito come lo mostra lo strumento (es. `#7 [4/5] RUN npm ci`). */
+	step?: string | null,
+	/**  File coinvolto (es. `Dockerfile` o `docker/Dockerfile.prod`). */
+	file?: string | null,
+	/**  Riga del file (da 1). */
+	line?: number | null,
+};
+
+/**  Dove è fallita un'operazione (es. lo step di BuildKit e la riga del Dockerfile, §8.6). */
+export type ErrorLocation_Serialize = {
+	/**  Step fallito come lo mostra lo strumento (es. `#7 [4/5] RUN npm ci`). */
+	step: string | null,
+	/**  File coinvolto (es. `Dockerfile` o `docker/Dockerfile.prod`). */
+	file: string | null,
+	/**  Riga del file (da 1). */
+	line: number | null,
+};
 
 /**  Report Markdown di uno step fallito (§8.6). */
 export type ErrorReportView = {
@@ -614,6 +915,16 @@ export type HealthSummary = {
 	openErrors: number,
 };
 
+/**  Nome dell'immagine scelto per un target di un servizio. */
+export type ImageOverride = {
+	/**  Servizio. */
+	serviceId: string,
+	/**  Nome del target. */
+	target: string,
+	/**  Nome dell'immagine (senza registry né tag, oppure un riferimento completo). */
+	image: string,
+};
+
 /**  Un job è terminato (report scritti, log compressi). */
 export type JobFinished = JobFinished_Serialize | JobFinished_Deserialize;
 
@@ -636,6 +947,10 @@ export type JobPlan_Deserialize = {
 	policy: ExecutionPolicy,
 	/**  Piano per servizio. */
 	services: ServicePlan_Deserialize[],
+	/**  Controlli comuni a tutti i servizi (es. daemon Docker, buildx, spazio su disco). */
+	checks?: PreflightCheck[],
+	/**  Avvisi sul piano (es. dipendenze circolari tra le build). */
+	warnings?: string[],
 	/**  Servizi che verranno eseguiti. */
 	runnable: number,
 	/**  Il job non può partire: il motivo (es. preflight fallito con "tutto o niente"). */
@@ -652,6 +967,10 @@ export type JobPlan_Serialize = {
 	policy: ExecutionPolicy,
 	/**  Piano per servizio. */
 	services: ServicePlan_Serialize[],
+	/**  Controlli comuni a tutti i servizi (es. daemon Docker, buildx, spazio su disco). */
+	checks: PreflightCheck[],
+	/**  Avvisi sul piano (es. dipendenze circolari tra le build). */
+	warnings: string[],
 	/**  Servizi che verranno eseguiti. */
 	runnable: number,
 	/**  Il job non può partire: il motivo (es. preflight fallito con "tutto o niente"). */
@@ -706,7 +1025,15 @@ jobId: string } |
 /**  Ripristina soltanto gli stash automatici. */
 { kind: "restoreStashes"; 
 /**  Job che li ha creati. */
-jobId: string };
+jobId: string } | 
+/**  Build e/o push delle immagini Docker dei servizi del nodo. */
+{ kind: "docker"; 
+/**  Nodo. */
+nodeId: string; 
+/**  Cosa fare. */
+mode: DockerMode; 
+/**  Politica (default: continua sugli errori). */
+policy?: ExecutionPolicy | null };
 
 /**  Richiesta della UI. */
 export type JobRequest_Serialize = 
@@ -753,7 +1080,15 @@ jobId: string } |
 /**  Ripristina soltanto gli stash automatici. */
 { kind: "restoreStashes"; 
 /**  Job che li ha creati. */
-jobId: string };
+jobId: string } | 
+/**  Build e/o push delle immagini Docker dei servizi del nodo. */
+{ kind: "docker"; 
+/**  Nodo. */
+nodeId: string; 
+/**  Cosa fare. */
+mode: DockerMode; 
+/**  Politica (default: continua sugli errori). */
+policy: ExecutionPolicy | null };
 
 /**  Stato di un job (§8.1: ogni job termina con un esito esplicito). */
 export type JobStatus = 
@@ -965,6 +1300,8 @@ export type OpError_Deserialize = {
 	exitCode?: number | null,
 	/**  Attesa suggerita prima di ritentare (es. `Retry-After`), in millisecondi. */
 	retryAfterMs?: number | null,
+	/**  Punto esatto del fallimento (step di BuildKit, file e riga), se noto. */
+	location?: ErrorLocation_Deserialize | null,
 };
 
 /**  Errore di un'operazione su un progetto, con il contesto per la diagnosi. */
@@ -989,6 +1326,8 @@ export type OpError_Serialize = {
 	exitCode: number | null,
 	/**  Attesa suggerita prima di ritentare (es. `Retry-After`), in millisecondi. */
 	retryAfterMs: number | null,
+	/**  Punto esatto del fallimento (step di BuildKit, file e riga), se noto. */
+	location: ErrorLocation_Serialize | null,
 };
 
 /**  Tipo di operazione (per titoli, icone e regole della UI). */
@@ -1002,7 +1341,13 @@ export type OperationKind =
 /**  Ritorno ai branch di partenza di un cambio branch. */
 "rollback" | 
 /**  Ripristino degli stash automatici. */
-"restore_stashes";
+"restore_stashes" | 
+/**  Build delle immagini Docker. */
+"docker_build" | 
+/**  Push delle immagini già costruite. */
+"docker_push" | 
+/**  Build e push (il push di un'immagine parte appena la sua build riesce). */
+"docker_build_push";
 
 /**  Perché un override non si applica più. */
 export type OrphanReason = 
@@ -1241,6 +1586,22 @@ export type OverridesView_Serialize = {
 	exclusions: ExclusionView_Serialize[],
 };
 
+/**  Un'immagine Docker nel piano (anteprima del dialog). */
+export type PlannedImage = {
+	/**  Target. */
+	target: string,
+	/**  Dockerfile, relativo al repository. */
+	dockerfile: string,
+	/**  Contesto, relativo al repository. */
+	context: string,
+	/**  Riferimenti completi prodotti (`registry/immagine:tag`). */
+	references: string[],
+	/**  Piattaforme (vuoto: quella del daemon). */
+	platforms: string[],
+	/**  Target costruiti prima di questo (`servizio/target`). */
+	after: string[],
+};
+
 /**  Esito pianificato per un servizio. */
 export type PlannedOutcome = PlannedOutcome_Serialize | PlannedOutcome_Deserialize;
 
@@ -1321,6 +1682,11 @@ export type ProjectNode_Deserialize = {
 	icon?: string | null,
 	/**  Registry Docker dichiarato in `archimede.toml`. */
 	registry?: string | null,
+	/**
+	 *  Altre impostazioni Docker dichiarate in `archimede.toml` (tag, piattaforme, build
+	 *  arg).
+	 */
+	dockerDefaults: DockerDefaults_Deserialize,
 	/**  Servizi, in ordine di nome. */
 	services: ServiceNode_Deserialize[],
 	/**  Stato aggregato. */
@@ -1350,6 +1716,11 @@ export type ProjectNode_Serialize = {
 	icon: string | null,
 	/**  Registry Docker dichiarato in `archimede.toml`. */
 	registry: string | null,
+	/**
+	 *  Altre impostazioni Docker dichiarate in `archimede.toml` (tag, piattaforme, build
+	 *  arg).
+	 */
+	dockerDefaults: DockerDefaults_Serialize,
 	/**  Servizi, in ordine di nome. */
 	services: ServiceNode_Serialize[],
 	/**  Stato aggregato. */
@@ -1404,6 +1775,53 @@ export type ProjectOverrideView_Serialize = {
 	mergedInto: string | null,
 	/**  Motivo per cui l'override è orfano. */
 	orphan: OrphanReason | null,
+};
+
+/**  Un target Docker con le impostazioni effettive del progetto applicate. */
+export type ResolvedTarget = ResolvedTarget_Serialize | ResolvedTarget_Deserialize;
+
+/**  Un target Docker con le impostazioni effettive del progetto applicate. */
+export type ResolvedTarget_Deserialize = {
+	/**  Target rilevato. */
+	target: DockerTarget_Deserialize,
+	/**  Repository dell'immagine, senza tag (`ghcr.io/acme/shop-api` o `shop-api`). */
+	repository: string,
+	/**  Origine del nome dell'immagine. */
+	imageSource: SettingSource,
+	/**  Registry effettivo (assente: l'immagine resta locale e il push non è possibile). */
+	registry?: string | null,
+	/**  Origine del registry. */
+	registrySource: SettingSource,
+	/**  Aggiunge `latest`. */
+	tagLatest: boolean,
+	/**  Tag aggiuntivi. */
+	extraTags: string[],
+	/**  Piattaforme. */
+	platforms: string[],
+	/**  Build arg. */
+	buildArgs: EffectiveBuildArg_Deserialize[],
+};
+
+/**  Un target Docker con le impostazioni effettive del progetto applicate. */
+export type ResolvedTarget_Serialize = {
+	/**  Target rilevato. */
+	target: DockerTarget_Serialize,
+	/**  Repository dell'immagine, senza tag (`ghcr.io/acme/shop-api` o `shop-api`). */
+	repository: string,
+	/**  Origine del nome dell'immagine. */
+	imageSource: SettingSource,
+	/**  Registry effettivo (assente: l'immagine resta locale e il push non è possibile). */
+	registry: string | null,
+	/**  Origine del registry. */
+	registrySource: SettingSource,
+	/**  Aggiunge `latest`. */
+	tagLatest: boolean,
+	/**  Tag aggiuntivi. */
+	extraTags: string[],
+	/**  Piattaforme. */
+	platforms: string[],
+	/**  Build arg. */
+	buildArgs: EffectiveBuildArg_Serialize[],
 };
 
 /**  Risorsa limitata da un semaforo (§11.4). */
@@ -1591,6 +2009,8 @@ export type ServicePlan_Deserialize = {
 	willStash: boolean,
 	/**  Controlli eseguiti. */
 	checks: PreflightCheck[],
+	/**  Immagini Docker (solo per build e push). */
+	images?: PlannedImage[],
 	/**  Esito previsto. */
 	outcome: PlannedOutcome_Deserialize,
 };
@@ -1607,6 +2027,8 @@ export type ServicePlan_Serialize = {
 	willStash: boolean,
 	/**  Controlli eseguiti. */
 	checks: PreflightCheck[],
+	/**  Immagini Docker (solo per build e push). */
+	images: PlannedImage[],
 	/**  Esito previsto. */
 	outcome: PlannedOutcome_Serialize,
 };
@@ -1622,6 +2044,17 @@ export type ServiceRef = {
 	/**  Nome del progetto. */
 	project: string,
 };
+
+/**  Da dove viene un valore effettivo. */
+export type SettingSource = 
+/**  Impostato nella UI. */
+"ui" | 
+/**  `archimede.toml`. */
+"config" | 
+/**  Rilevato (compose, nome della cartella). */
+"auto" | 
+/**  Valore predefinito. */
+"default";
 
 /**  Numero di step per stato. */
 export type StepCounts = {
@@ -1660,6 +2093,12 @@ export type StepData_Deserialize = {
 	stash?: string | null,
 	/**  Lo stash è già stato ripristinato. */
 	stashRestored: boolean,
+	/**  Immagini pubblicate dal push (riferimenti completi). */
+	pushed?: string[],
+	/**  Digest dell'immagine pubblicata. */
+	digest?: string | null,
+	/**  Step non eseguito perché la sua dipendenza (questo step) non è riuscita. */
+	blockedBy?: string | null,
 };
 
 /**  Dati registrati da uno step durante l'esecuzione (servono a rollback e ripristino). */
@@ -1674,6 +2113,12 @@ export type StepData_Serialize = {
 	stash: string | null,
 	/**  Lo stash è già stato ripristinato. */
 	stashRestored: boolean,
+	/**  Immagini pubblicate dal push (riferimenti completi). */
+	pushed: string[],
+	/**  Digest dell'immagine pubblicata. */
+	digest: string | null,
+	/**  Step non eseguito perché la sua dipendenza (questo step) non è riuscita. */
+	blockedBy: string | null,
 };
 
 /**  Stato di uno step. */
@@ -1764,6 +2209,37 @@ export type Stream =
 "err" | 
 /**  Messaggio di Archimede (inizio tentativo, retry, rimozione lock…). */
 "sys";
+
+/**  Anteprima di un target nella configurazione Docker del progetto. */
+export type TargetPreview = TargetPreview_Serialize | TargetPreview_Deserialize;
+
+/**  Anteprima di un target nella configurazione Docker del progetto. */
+export type TargetPreview_Deserialize = {
+	/**  Servizio. */
+	serviceId: string,
+	/**  Nome del servizio. */
+	serviceName: string,
+	/**  Target con le impostazioni effettive. */
+	resolved: ResolvedTarget_Deserialize,
+	/**  Tag che verrebbero prodotti ora (dallo stato git letto dall'ultima scansione). */
+	tags: string[],
+	/**  Problema della configurazione (nome dell'immagine non valido…). */
+	problem?: string | null,
+};
+
+/**  Anteprima di un target nella configurazione Docker del progetto. */
+export type TargetPreview_Serialize = {
+	/**  Servizio. */
+	serviceId: string,
+	/**  Nome del servizio. */
+	serviceName: string,
+	/**  Target con le impostazioni effettive. */
+	resolved: ResolvedTarget_Serialize,
+	/**  Tag che verrebbero prodotti ora (dallo stato git letto dall'ultima scansione). */
+	tags: string[],
+	/**  Problema della configurazione (nome dell'immagine non valido…). */
+	problem: string | null,
+};
 
 /**  Strumento esterno. */
 export type ToolId = 

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use super::docker::DockerTarget;
+use super::docker::{DockerDefaults, DockerTarget};
 use super::git::GitStatus;
 use super::health::HealthSummary;
 
@@ -130,6 +130,9 @@ pub struct ProjectNode {
     pub icon: Option<String>,
     /// Registry Docker dichiarato in `archimede.toml`.
     pub registry: Option<String>,
+    /// Altre impostazioni Docker dichiarate in `archimede.toml` (tag, piattaforme, build
+    /// arg).
+    pub docker_defaults: DockerDefaults,
     /// Servizi, in ordine di nome.
     pub services: Vec<ServiceNode>,
     /// Stato aggregato.

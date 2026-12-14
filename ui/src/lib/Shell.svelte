@@ -11,6 +11,8 @@
   import ContextMenuHost from './components/ContextMenuHost.svelte';
   import EmptyState from './components/EmptyState.svelte';
   import FpsOverlay from './components/FpsOverlay.svelte';
+  import DockerConfigDialog from './components/DockerConfigDialog.svelte';
+  import DockerOperationDialog from './components/DockerOperationDialog.svelte';
   import GitOperationDialog from './components/GitOperationDialog.svelte';
   import Inspector, { INSPECTOR_WIDTH } from './components/Inspector.svelte';
   import Onboarding from './components/Onboarding.svelte';
@@ -264,6 +266,8 @@
     window.addEventListener('wheel', active, opts);
     window.addEventListener('focus', active);
     window.addEventListener('blur', idle);
+    const refreshDocker = (): void => tools.onFocus();
+    window.addEventListener('focus', refreshDocker);
     active();
     return () => {
       if (timer) clearTimeout(timer);
@@ -273,6 +277,7 @@
       window.removeEventListener('wheel', active, opts);
       window.removeEventListener('focus', active);
       window.removeEventListener('blur', idle);
+      window.removeEventListener('focus', refreshDocker);
       workspace.dispose();
       jobs.dispose();
     };
@@ -312,6 +317,8 @@
 <ContextMenuHost />
 <ActionDialog />
 <GitOperationDialog />
+<DockerOperationDialog />
+<DockerConfigDialog />
 <CommandPalette {general} />
 <SettingsDialog />
 <Onboarding />

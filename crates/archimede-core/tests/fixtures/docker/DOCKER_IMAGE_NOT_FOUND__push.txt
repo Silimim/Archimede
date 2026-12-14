@@ -1,0 +1,5 @@
+# op: push
+# exit: 1
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+The push refers to repository [127.0.0.1:5801/archimede-fx/mai-costruita]
+tag does not exist: 127.0.0.1:5801/archimede-fx/mai-costruita:test

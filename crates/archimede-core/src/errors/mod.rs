@@ -8,8 +8,11 @@
 //! Da non confondere con [`crate::Error`], che descrive i guasti interni di Archimede.
 //!
 //! - [`git`]: classificazione dell'output della CLI `git` (stderr + exit code);
+//! - [`docker`]: parser di BuildKit (`docker buildx build --progress=plain`) e degli errori
+//!   dei registry (`docker push`);
 //! - [`report`]: report Markdown di uno step fallito.
 
+pub mod docker;
 pub mod git;
 pub mod report;
 
@@ -46,6 +49,7 @@ pub mod codes {
     pub const ENV_GIT_MISSING: &str = "ENV_GIT_MISSING";
     pub const ENV_GIT_TOO_OLD: &str = "ENV_GIT_TOO_OLD";
     pub const ENV_DISK_LOW: &str = "ENV_DISK_LOW";
+    pub const ENV_DOCKER_MISSING: &str = "ENV_DOCKER_MISSING";
     pub const ENV_UNKNOWN: &str = "ENV_UNKNOWN";
 
     pub const GIT_REPO_INVALID: &str = "GIT_REPO_INVALID";
@@ -67,6 +71,8 @@ pub mod codes {
     pub const DOCKER_DAEMON_UNAVAILABLE: &str = "DOCKER_DAEMON_UNAVAILABLE";
     pub const DOCKER_BUILDX_MISSING: &str = "DOCKER_BUILDX_MISSING";
     pub const DOCKER_DOCKERFILE_NOT_FOUND: &str = "DOCKER_DOCKERFILE_NOT_FOUND";
+    pub const DOCKER_DOCKERFILE_INVALID: &str = "DOCKER_DOCKERFILE_INVALID";
+    pub const DOCKER_NAME_INVALID: &str = "DOCKER_NAME_INVALID";
     pub const DOCKER_BUILD_STEP_FAILED: &str = "DOCKER_BUILD_STEP_FAILED";
     pub const DOCKER_BUILD_BASE_IMAGE_PULL: &str = "DOCKER_BUILD_BASE_IMAGE_PULL";
     pub const DOCKER_BUILD_OOM: &str = "DOCKER_BUILD_OOM";
@@ -162,6 +168,13 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         false,
         "lo spazio libero su disco è insufficiente",
         "Libera spazio sul disco e riprova.",
+    ),
+    spec(
+        ENV_DOCKER_MISSING,
+        C::Env,
+        false,
+        "la CLI docker non è installata o non è nel PATH",
+        "Installa Docker Desktop (o Docker Engine con il plugin buildx) e riavvia Archimede.",
     ),
     spec(
         ENV_UNKNOWN,
@@ -289,42 +302,56 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         C::DockerBuild,
         false,
         "docker buildx non è disponibile",
-        "Installa il plugin buildx di Docker.",
+        "Installa il plugin buildx (incluso in Docker Desktop; su Linux il pacchetto docker-buildx-plugin).",
     ),
     spec(
         DOCKER_DOCKERFILE_NOT_FOUND,
         C::DockerBuild,
         false,
         "il Dockerfile o il contesto di build non esistono",
-        "Controlla il percorso del Dockerfile e del contesto.",
+        "Controlla il percorso del Dockerfile e del contesto (impostazioni Docker del progetto o archimede.toml).",
+    ),
+    spec(
+        DOCKER_DOCKERFILE_INVALID,
+        C::DockerBuild,
+        false,
+        "il Dockerfile contiene un errore di sintassi",
+        "Correggi l'istruzione alla riga indicata nel report e ripeti la build.",
+    ),
+    spec(
+        DOCKER_NAME_INVALID,
+        C::DockerBuild,
+        false,
+        "nome dell'immagine, tag o build arg non validi",
+        "Correggi il nome in «Configura Docker…» o in archimede.toml: minuscole, cifre e separatori `._-/`, tag fino a 128 caratteri.",
     ),
     spec(
         DOCKER_BUILD_STEP_FAILED,
         C::DockerBuild,
         false,
         "uno step del Dockerfile è fallito",
-        "Leggi l'estratto del log per lo step e la riga del Dockerfile.",
+        "Il report indica lo step e la riga del Dockerfile: correggi il comando (o i file che usa) e ripeti la build.",
     ),
     spec(
         DOCKER_BUILD_BASE_IMAGE_PULL,
         C::DockerBuild,
         true,
         "il download dell'immagine base è fallito",
-        "Controlla la rete e il nome dell'immagine base.",
+        "Controlla il nome e il tag dell'immagine nella riga FROM indicata, la rete e l'accesso al registry dell'immagine base.",
     ),
     spec(
         DOCKER_BUILD_OOM,
         C::DockerBuild,
         false,
-        "la build ha esaurito la memoria",
-        "Aumenta la memoria disponibile per Docker o riduci il parallelismo.",
+        "la build ha esaurito la memoria (processo terminato con SIGKILL, exit 137)",
+        "Aumenta la memoria disponibile per Docker (Docker Desktop → Resources) o riduci le build contemporanee in [engine.concurrency] docker_build.",
     ),
     spec(
         DOCKER_BUILD_UNKNOWN,
         C::DockerBuild,
         false,
         "la build è fallita per un motivo non riconosciuto",
-        "Leggi l'estratto del log.",
+        "Leggi l'estratto del log: il messaggio di BuildKit indica la causa.",
     ),
     // DOCKER_PUSH (Fase 4)
     spec(
@@ -332,56 +359,56 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         C::DockerPush,
         false,
         "il registry ha rifiutato il push (permessi)",
-        "Verifica i permessi sul repository del registry.",
+        "Verifica di avere i permessi di scrittura sul repository del registry e che il nome dell'immagine sia corretto.",
     ),
     spec(
         DOCKER_PUSH_NETWORK,
         C::DockerPush,
         true,
         "il registry non è raggiungibile",
-        "Controlla la rete e riprova.",
+        "Controlla la rete, la VPN o il proxy e l'indirizzo del registry, poi riprova.",
     ),
     spec(
         DOCKER_REGISTRY_RATE_LIMIT,
         C::DockerPush,
         true,
         "il registry ha limitato le richieste (rate limit)",
-        "Attendi e riprova.",
+        "Archimede ha già atteso e riprovato (rispettando Retry-After): attendi qualche minuto o autenticati per avere limiti più alti.",
     ),
     spec(
         DOCKER_REGISTRY_5XX,
         C::DockerPush,
         true,
-        "errore temporaneo del registry",
-        "Riprova tra poco.",
+        "errore temporaneo del registry (HTTP 5xx)",
+        "Il problema è del registry: riprova tra poco o controlla la sua pagina di stato.",
     ),
     spec(
         DOCKER_REGISTRY_NOT_CONFIGURED,
         C::DockerPush,
         false,
         "nessun registry configurato per il progetto",
-        "Configura il registry nelle impostazioni del progetto o in archimede.toml.",
+        "Imposta il registry in «Configura Docker…» del progetto o in archimede.toml ([project] registry).",
     ),
     spec(
         DOCKER_REGISTRY_NO_AUTH,
         C::DockerPush,
         false,
-        "nessuna credenziale per il registry",
-        "Esegui `docker login <registry>`.",
+        "nessuna credenziale per il registry (o credenziali rifiutate)",
+        "Esegui `docker login <registry>` in un terminale: Archimede usa le credenziali di Docker senza leggerle.",
     ),
     spec(
         DOCKER_IMAGE_NOT_FOUND,
         C::DockerPush,
         false,
         "l'immagine da pushare non esiste in locale",
-        "Esegui prima la build.",
+        "Esegui prima la build (o «Build & push»): il tag dipende da branch e commit correnti.",
     ),
     spec(
         DOCKER_PUSH_UNKNOWN,
         C::DockerPush,
         false,
         "il push è fallito per un motivo non riconosciuto",
-        "Leggi l'estratto del log.",
+        "Leggi l'estratto del log: il messaggio del registry indica la causa.",
     ),
     // GITHUB (Fase 6)
     spec(
@@ -545,6 +572,33 @@ pub struct OpError {
     pub exit_code: Option<i32>,
     /// Attesa suggerita prima di ritentare (es. `Retry-After`), in millisecondi.
     pub retry_after_ms: Option<u32>,
+    /// Punto esatto del fallimento (step di BuildKit, file e riga), se noto.
+    #[serde(default)]
+    pub location: Option<ErrorLocation>,
+}
+
+/// Dove è fallita un'operazione (es. lo step di BuildKit e la riga del Dockerfile, §8.6).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorLocation {
+    /// Step fallito come lo mostra lo strumento (es. `#7 [4/5] RUN npm ci`).
+    pub step: Option<String>,
+    /// File coinvolto (es. `Dockerfile` o `docker/Dockerfile.prod`).
+    pub file: Option<String>,
+    /// Riga del file (da 1).
+    pub line: Option<u32>,
+}
+
+impl ErrorLocation {
+    /// `file:riga`, se noti.
+    pub fn file_line(&self) -> Option<String> {
+        match (&self.file, self.line) {
+            (Some(file), Some(line)) => Some(format!("{file}:{line}")),
+            (Some(file), None) => Some(file.clone()),
+            (None, Some(line)) => Some(format!("riga {line}")),
+            (None, None) => None,
+        }
+    }
 }
 
 impl OpError {
@@ -563,6 +617,7 @@ impl OpError {
                 command: None,
                 exit_code: None,
                 retry_after_ms: None,
+                location: None,
             },
             None => {
                 let mut err = Self::new(codes::INTERNAL_UNKNOWN);
@@ -593,6 +648,13 @@ impl OpError {
     #[must_use]
     pub fn with_files(mut self, files: Vec<String>) -> Self {
         self.files = files;
+        self
+    }
+
+    /// Aggiunge il punto del fallimento.
+    #[must_use]
+    pub fn with_location(mut self, location: ErrorLocation) -> Self {
+        self.location = Some(location);
         self
     }
 

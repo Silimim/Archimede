@@ -9,7 +9,11 @@ pub mod health;
 pub mod overrides;
 pub mod tree;
 
-pub use docker::{BuildArg, DockerTarget, DockerTargetSource};
+pub use docker::{
+    BuildArg, BuildArgSetting, DockerConfigView, DockerDefaults, DockerServiceInfo, DockerSettings,
+    DockerTarget, DockerTargetSource, EffectiveBuildArg, ImageOverride, ResolvedTarget,
+    SettingSource, TargetPreview,
+};
 pub use git::{GitStatus, GithubRepo, service_health};
 pub use health::{Health, HealthCounts, HealthReason, HealthSummary};
 pub use overrides::{

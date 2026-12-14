@@ -1,0 +1,8 @@
+# op: build
+# exit: 125
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+unknown flag: --progress
+
+Usage:  docker [OPTIONS] COMMAND [ARG...]
+
+Run 'docker --help' for more information

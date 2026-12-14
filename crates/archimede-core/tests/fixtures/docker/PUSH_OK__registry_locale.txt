@@ -1,0 +1,9 @@
+# op: push
+# exit: 0
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+The push refers to repository [127.0.0.1:5801/archimede-fx/ok]
+3c7f4023b516: Pushed
+8127318b3a2b: Pushed
+44136fa355b3: Pushed
+25f1d6b1951a: Pushed
+test: digest: sha256:b75a1798752173526ea8be0ac36fe42e59fc007d2cc68b354d435338d85cffee size: 855

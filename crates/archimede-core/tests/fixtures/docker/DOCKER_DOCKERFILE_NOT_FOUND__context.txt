@@ -1,0 +1,4 @@
+# op: build
+# exit: 1
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+ERROR: failed to build: unable to prepare context: path "<tmp>/manca" not found

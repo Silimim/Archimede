@@ -12,6 +12,8 @@
 //! [engine.logs]
 //! retention_days = 30
 //! redact_patterns = ["INTERNO-[0-9]+"]
+//! [engine.docker]
+//! min_free_disk_mib = 2048
 //! ```
 
 use std::path::Path;
@@ -33,6 +35,24 @@ pub struct EngineConfig {
     pub retry: RetryConfig,
     /// Log.
     pub logs: LogConfig,
+    /// Build e push Docker.
+    pub docker: DockerConfig,
+}
+
+/// Build e push Docker (§7.3, §8.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct DockerConfig {
+    /// Spazio libero minimo per avviare una build, in MiB (default 2 GiB).
+    pub min_free_disk_mib: u64,
+}
+
+impl Default for DockerConfig {
+    fn default() -> Self {
+        Self {
+            min_free_disk_mib: 2048,
+        }
+    }
 }
 
 /// Step contemporanei per risorsa (§11.4).

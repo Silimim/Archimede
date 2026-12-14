@@ -597,3 +597,135 @@ fn operations_overlay_and_node_resolution() {
     let git = tree.service(&api).unwrap().1.git.clone().unwrap();
     assert_eq!(git.head.as_deref().map(|h| head.starts_with(h)), Some(true));
 }
+
+#[test]
+fn docker_config_follows_precedence_and_keeps_secrets_out_of_the_db() {
+    use archimede_core::adapters::docker::settings::{MemoryStore, SecretStore, secret_key};
+    use archimede_core::engine::model::{ServiceRef, ServiceResolver};
+    use std::collections::BTreeMap;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    for repo in ["shop/api", "shop/web"] {
+        init_repo(&ws.join(repo));
+        commit_file(&ws.join(repo), "Dockerfile", "FROM scratch\n", "docker");
+    }
+    write(
+        &ws.join("shop/archimede.toml"),
+        "[project]\nregistry = \"ghcr.io/acme\"\ntags = [\"stable\"]\n\
+         secret_build_args = [\"NPM_TOKEN\"]\n[project.build_args]\nNODE_ENV = \"production\"\n",
+    );
+    let db_path = tmp.path().join("db.sqlite");
+    let (workspace, _rx) = open(&db_path);
+    let tree = workspace.add_root(ws.to_str().unwrap(), None).unwrap();
+    let shop = tree.projects.iter().find(|p| p.name == "shop").unwrap();
+    let secrets = MemoryStore::default();
+
+    // archimede.toml > automatico.
+    let view = workspace.docker_config(&shop.id, &secrets).unwrap();
+    assert_eq!(view.targets.len(), 2);
+    let api = view
+        .targets
+        .iter()
+        .find(|t| t.service_name == "api")
+        .unwrap();
+    assert_eq!(api.resolved.repository, "ghcr.io/acme/api");
+    assert_eq!(api.resolved.registry_source, SettingSource::Config);
+    assert_eq!(api.resolved.image_source, SettingSource::Auto);
+    assert!(api.tags.iter().any(|t| t == "stable"), "{:?}", api.tags);
+    assert!(!api.tags.iter().any(|t| t == "latest"));
+    assert!(api.tags[0].starts_with("main-") || api.tags[0].starts_with("master-"));
+    assert!(view.stored_secrets.is_empty());
+
+    // UI > archimede.toml, con un segreto nel keyring.
+    let api_id = api.service_id.clone();
+    let settings = DockerSettings {
+        registry: Some("localhost:5000".into()),
+        tag_latest: Some(true),
+        build_args: vec![BuildArgSetting {
+            name: "API_KEY".into(),
+            value: Some("non-deve-restare".into()),
+            secret: true,
+        }],
+        images: vec![ImageOverride {
+            service_id: api_id.clone(),
+            target: api.resolved.target.name.clone(),
+            image: "negozio-api".into(),
+        }],
+        ..DockerSettings::default()
+    };
+    let values = BTreeMap::from([("API_KEY".to_owned(), "s3greto-123".to_owned())]);
+    let view = workspace
+        .set_docker_settings(&shop.id, &settings, &values, &secrets)
+        .unwrap();
+    let api = view
+        .targets
+        .iter()
+        .find(|t| t.service_id == api_id)
+        .unwrap();
+    assert_eq!(api.resolved.repository, "localhost:5000/negozio-api");
+    assert_eq!(api.resolved.registry_source, SettingSource::Ui);
+    assert_eq!(api.resolved.image_source, SettingSource::Ui);
+    assert!(api.tags.iter().any(|t| t == "latest"));
+    assert_eq!(
+        view.settings.build_args[0].value, None,
+        "il valore non resta"
+    );
+    assert_eq!(view.stored_secrets, vec!["API_KEY".to_owned()]);
+    assert_eq!(
+        secrets
+            .get(&secret_key(&shop.id, "API_KEY"))
+            .unwrap()
+            .as_deref(),
+        Some("s3greto-123")
+    );
+    let db = std::fs::read(&db_path).unwrap();
+    assert!(
+        !db.windows(11).any(|w| w == b"s3greto-123"),
+        "il segreto non finisce nel database"
+    );
+
+    // L'engine vede le stesse impostazioni effettive.
+    let infos = workspace.docker_services(&[ServiceRef {
+        id: api_id.clone(),
+        name: "api".into(),
+        path: ws.join("shop/api").display().to_string(),
+        project: "shop".into(),
+    }]);
+    assert_eq!(infos.len(), 1);
+    assert_eq!(infos[0].targets[0].repository, "localhost:5000/negozio-api");
+
+    // Valori non validi rifiutati; togliere il segreto lo elimina dal keyring.
+    let bad = DockerSettings {
+        registry: Some("-oops".into()),
+        ..DockerSettings::default()
+    };
+    let err = workspace
+        .set_docker_settings(&shop.id, &bad, &BTreeMap::new(), &secrets)
+        .unwrap_err();
+    assert_eq!(err.code(), "DOCKER_SETTINGS_INVALID");
+    workspace
+        .set_docker_settings(
+            &shop.id,
+            &DockerSettings::default(),
+            &BTreeMap::new(),
+            &secrets,
+        )
+        .unwrap();
+    assert_eq!(secrets.get(&secret_key(&shop.id, "API_KEY")).unwrap(), None);
+
+    // Le impostazioni sopravvivono al riavvio.
+    workspace
+        .set_docker_settings(&shop.id, &settings, &BTreeMap::new(), &secrets)
+        .unwrap();
+    drop(workspace);
+    let (workspace, _rx) = open(&db_path);
+    assert_eq!(
+        workspace
+            .docker_settings(&shop.id)
+            .unwrap()
+            .registry
+            .as_deref(),
+        Some("localhost:5000")
+    );
+}
