@@ -24,7 +24,9 @@ export default defineConfig({
     target: 'es2022',
   },
   test: {
-    environment: 'jsdom',
+    // Quasi tutti i test sono logica pura: jsdom (lento da caricare, ~5 s per worker su
+    // Windows) solo nei file che lo chiedono con `// @vitest-environment jsdom`.
+    environment: 'node',
     include: ['src/**/*.test.ts'],
   },
 });
