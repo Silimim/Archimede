@@ -29,6 +29,9 @@ fn main() {
         "archive_errors",
         "list_branches",
         "open_job_folder",
+        "docker_status",
+        "get_docker_config",
+        "set_docker_config",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("errore nella build di Tauri");

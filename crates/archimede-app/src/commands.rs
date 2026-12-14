@@ -4,16 +4,20 @@
 //! solo responsabile della logica (e dei controlli sui percorsi, §13). Le operazioni sul
 //! filesystem girano su un thread bloccante, mai sul thread dell'IPC.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use archimede_core::adapters::docker::settings::KeyringStore;
+use archimede_core::adapters::docker::{self, DockerStatus};
 
 use archimede_core::discovery::Workspace;
 use archimede_core::engine::Engine;
 use archimede_core::engine::model::{BranchUnion, JobPlan, JobRequest, JobSummary};
 use archimede_core::logs::{LogBatch, LogPage, batch_lines};
 use archimede_core::model::{
-    OverrideAction, OverrideOutcome, OverrideTarget, OverridesView, ScanOptions, WorkspaceRoot,
-    WorkspaceTree,
+    DockerConfigView, DockerSettings, OverrideAction, OverrideOutcome, OverrideTarget,
+    OverridesView, ScanOptions, WorkspaceRoot, WorkspaceTree,
 };
 use archimede_core::tools::{self, ToolStatus};
 use serde::Serialize;
@@ -452,4 +456,43 @@ pub async fn open_job_folder(
     app.opener()
         .open_path(dir.display().to_string(), None::<&str>)
         .map_err(|e| CommandError::new("PROCESS_SPAWN_FAILED", e.to_string()))
+}
+
+// --- Docker (Fase 4) ----------------------------------------------------------------------
+
+/// Stato di Docker per la barra superiore: CLI, daemon (letto con l'API) e buildx.
+/// Chiamato all'avvio, al ritorno del focus e su richiesta: nessun polling.
+#[tauri::command]
+pub async fn docker_status() -> Result<DockerStatus, CommandError> {
+    Ok(docker::status().await)
+}
+
+/// Configurazione Docker di un progetto: impostazioni della UI, valori di
+/// `archimede.toml`, target con le impostazioni effettive e i tag che verrebbero
+/// prodotti. Dei build arg segreti si dice solo se hanno un valore nel keyring.
+#[tauri::command]
+pub async fn get_docker_config(
+    state: State<'_, CoreState>,
+    project_id: String,
+) -> Result<DockerConfigView, CommandError> {
+    on_workspace(&state, move |ws| {
+        Ok(ws.docker_config(&project_id, &KeyringStore)?)
+    })
+    .await
+}
+
+/// Salva le impostazioni Docker della UI di un progetto. I valori dei build arg segreti
+/// (`secretValues`, per nome) vanno solo nel keyring di sistema; una stringa vuota
+/// elimina il valore salvato.
+#[tauri::command]
+pub async fn set_docker_config(
+    state: State<'_, CoreState>,
+    project_id: String,
+    settings: DockerSettings,
+    secret_values: BTreeMap<String, String>,
+) -> Result<DockerConfigView, CommandError> {
+    on_workspace(&state, move |ws| {
+        Ok(ws.set_docker_settings(&project_id, &settings, &secret_values, &KeyringStore)?)
+    })
+    .await
 }

@@ -55,6 +55,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::archive_errors,
             commands::list_branches,
             commands::open_job_folder,
+            commands::docker_status,
+            commands::get_docker_config,
+            commands::set_docker_config,
         ])
         .events(collect_events![
             TreeChanged,

@@ -31,6 +31,9 @@
     "allow-get-error-report",
     "allow-archive-errors",
     "allow-list-branches",
-    "allow-open-job-folder"
+    "allow-open-job-folder",
+    "allow-docker-status",
+    "allow-get-docker-config",
+    "allow-set-docker-config"
   ]
 }
