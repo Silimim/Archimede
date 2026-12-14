@@ -119,7 +119,10 @@ fn step_failure_reports_step_and_dockerfile_line() {
 
     let f = get(&all, "DOCKER_BUILD_STEP_FAILED__multistage");
     let loc = classify(f.op, f.exit, &f.lines).location.unwrap();
-    assert_eq!(loc.step.as_deref(), Some("#6 [build 3/3] RUN cat /non/esiste"));
+    assert_eq!(
+        loc.step.as_deref(),
+        Some("#6 [build 3/3] RUN cat /non/esiste")
+    );
     assert_eq!(loc.line, Some(3));
 
     let f = get(&all, "DOCKER_BUILD_STEP_FAILED__copy_missing");
@@ -145,7 +148,10 @@ fn other_build_errors_carry_their_context() {
 
     let f = get(&all, "DOCKER_DOCKERFILE_INVALID__unknown_instruction");
     let err = classify(f.op, f.exit, &f.lines);
-    assert_eq!(err.location.unwrap().file_line().as_deref(), Some("Dockerfile:2"));
+    assert_eq!(
+        err.location.unwrap().file_line().as_deref(),
+        Some("Dockerfile:2")
+    );
     assert!(err.detail.unwrap().contains("RUNN"));
 
     let f = get(&all, "ENV_DISK_LOW__no_space");

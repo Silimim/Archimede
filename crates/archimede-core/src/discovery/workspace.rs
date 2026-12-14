@@ -39,6 +39,8 @@ use crate::model::{
 use crate::store::Database;
 use crate::{Error, Result};
 
+mod docker_config;
+
 /// Destinatario degli eventi del workspace. Viene chiamato senza lock attivi, ma non
 /// deve richiamare il workspace in modo sincrono e bloccante.
 pub type EventSink = Arc<dyn Fn(WorkspaceEvent) + Send + Sync>;
@@ -840,6 +842,10 @@ impl ServiceResolver for Workspace {
                 project: project.name.clone(),
             }],
         })
+    }
+
+    fn docker_services(&self, services: &[ServiceRef]) -> Vec<crate::model::DockerServiceInfo> {
+        self.docker_service_infos(services)
     }
 }
 

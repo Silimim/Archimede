@@ -264,22 +264,18 @@ fn classify_build(exit_code: Option<i32>, lines: &[String]) -> OpError {
         || text.contains("failed to resolve source metadata")
         || text.contains("pull access denied");
     if base_pull {
-        let mut err = with_location(
-            OpError::new(codes::DOCKER_BUILD_BASE_IMAGE_PULL).with_detail(detail()),
-        );
+        let mut err =
+            with_location(OpError::new(codes::DOCKER_BUILD_BASE_IMAGE_PULL).with_detail(detail()));
         // Un'immagine inesistente o senza accesso non si sistema ritentando.
-        let transient = has_any(&text, NETWORK)
-            || text.contains("toomanyrequests")
-            || HTTP_5XX.is_match(&text);
+        let transient =
+            has_any(&text, NETWORK) || text.contains("toomanyrequests") || HTTP_5XX.is_match(&text);
         err.retryable = transient;
         if !transient {
             err.suggestion = "L'immagine base non esiste o non è accessibile: controlla nome e tag nella riga FROM indicata (e `docker login` se è privata).".to_owned();
         }
         return err;
     }
-    let exit_137 = EXIT_CODE
-        .captures_iter(&text)
-        .any(|c| &c[1] == "137");
+    let exit_137 = EXIT_CODE.captures_iter(&text).any(|c| &c[1] == "137");
     if exit_137
         || has_any(
             &text,
@@ -459,9 +455,15 @@ mod tests {
         assert_eq!(parse_go_duration("250ms"), Some(250.0));
         assert!(parse_go_duration("172.143µs").unwrap() < 1.0);
         assert_eq!(parse_go_duration("abc"), None);
-        assert_eq!(retry_after_ms("error from registry: retry-after: 7s, allowed"), Some(7000));
+        assert_eq!(
+            retry_after_ms("error from registry: retry-after: 7s, allowed"),
+            Some(7000)
+        );
         assert_eq!(retry_after_ms("Retry-After: 30"), Some(30_000));
-        assert_eq!(retry_after_ms("retry-after: 172.143µs, allowed: 44000/minute"), Some(1));
+        assert_eq!(
+            retry_after_ms("retry-after: 172.143µs, allowed: 44000/minute"),
+            Some(1)
+        );
         assert_eq!(retry_after_ms("nessuna attesa"), None);
     }
 
@@ -515,7 +517,11 @@ mod tests {
             ),
             ("qualcosa di strano", codes::DOCKER_PUSH_UNKNOWN),
         ] {
-            assert_eq!(classify(DockerOp::Push, Some(1), &lines(text)).code, code, "{text}");
+            assert_eq!(
+                classify(DockerOp::Push, Some(1), &lines(text)).code,
+                code,
+                "{text}"
+            );
         }
     }
 

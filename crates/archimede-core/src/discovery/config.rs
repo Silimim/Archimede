@@ -7,6 +7,13 @@
 //! [project]
 //! name = "Shop"
 //! registry = "ghcr.io/acme"
+//! tag_latest = true                 # tag `latest` oltre a <branch>-<sha7> (D2)
+//! tags = ["stable"]                 # tag aggiuntivi
+//! platforms = ["linux/amd64"]
+//! secret_build_args = ["NPM_TOKEN"] # valore dal keyring (UI) o dall'ambiente
+//!
+//! [project.build_args]
+//! NODE_ENV = "production"
 //!
 //! [service.api]          # "api" = nome del servizio (cartella o servizio compose)
 //! dockerfile = "Dockerfile"   # relativo alla radice del repository
@@ -23,6 +30,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+
+use crate::model::{BuildArg, DockerDefaults};
 
 /// Nome del file di progetto.
 pub const CONFIG_FILE_NAME: &str = "archimede.toml";
@@ -43,8 +52,43 @@ pub struct ArchimedeConfig {
 pub struct ProjectConfig {
     /// Nome del progetto.
     pub name: Option<String>,
-    /// Registry Docker (usato dalla Fase 4).
+    /// Registry Docker.
     pub registry: Option<String>,
+    /// Aggiunge il tag `latest`.
+    #[serde(default)]
+    pub tag_latest: Option<bool>,
+    /// Tag aggiuntivi.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Piattaforme di build.
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    /// Build arg in chiaro.
+    #[serde(default)]
+    pub build_args: BTreeMap<String, String>,
+    /// Nomi dei build arg segreti (mai il valore in questo file).
+    #[serde(default)]
+    pub secret_build_args: Vec<String>,
+}
+
+impl ProjectConfig {
+    /// Impostazioni Docker dichiarate.
+    pub fn docker_defaults(&self) -> DockerDefaults {
+        DockerDefaults {
+            tag_latest: self.tag_latest,
+            tags: self.tags.clone(),
+            platforms: self.platforms.clone(),
+            build_args: self
+                .build_args
+                .iter()
+                .map(|(name, value)| BuildArg {
+                    name: name.clone(),
+                    value: Some(value.clone()),
+                })
+                .collect(),
+            secret_build_args: self.secret_build_args.clone(),
+        }
+    }
 }
 
 /// Sezione `[service.<nome>]`.
@@ -144,8 +188,22 @@ mod tests {
     }
 
     #[test]
+    fn docker_keys_of_the_project() {
+        let config = parse_config(
+            "[project]\nregistry = \"localhost:5000\"\ntag_latest = true\ntags = [\"stable\"]\n\
+             secret_build_args = [\"NPM_TOKEN\"]\n[project.build_args]\nNODE_ENV = \"production\"\n",
+        )
+        .unwrap();
+        let d = config.project.unwrap().docker_defaults();
+        assert_eq!(d.tag_latest, Some(true));
+        assert_eq!(d.tags, ["stable"]);
+        assert_eq!(d.secret_build_args, ["NPM_TOKEN"]);
+        assert_eq!(d.build_args[0].name, "NODE_ENV");
+    }
+
+    #[test]
     fn unknown_keys_are_ignored_and_sections_optional() {
-        let config = parse_config("[project]\nname = \"X\"\ntags = [\"latest\"]\n").unwrap();
+        let config = parse_config("[project]\nname = \"X\"\nfuture = [\"latest\"]\n").unwrap();
         assert!(config.service.is_empty());
         assert_eq!(parse_config("").unwrap(), ArchimedeConfig::default());
     }

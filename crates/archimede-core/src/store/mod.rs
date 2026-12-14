@@ -4,6 +4,7 @@
 //! Lo schema evolve con migrazioni incluse nel binario (vedi [`migrations`]), applicate
 //! automaticamente all'apertura.
 
+pub mod docker;
 pub mod migrations;
 pub mod workspace;
 

@@ -56,6 +56,7 @@ pub fn dockerfile_target(repo: &Path, file: &Path) -> Option<DockerTarget> {
         build_args: Vec::new(),
         platforms: Vec::new(),
         source: DockerTargetSource::Dockerfile,
+        depends_on: Vec::new(),
     })
 }
 
@@ -83,6 +84,9 @@ pub struct ComposeService {
     pub args: Vec<BuildArg>,
     /// `build.platforms`.
     pub platforms: Vec<String>,
+    /// `depends_on` (nomi dei servizi).
+    #[serde(default)]
+    pub depends_on: Vec<String>,
 }
 
 /// Legge e interpreta un file compose.
@@ -147,7 +151,17 @@ fn parse_service(base: &Path, name: &str, service: &Yaml) -> Option<ComposeServi
         dockerfile,
         args,
         platforms,
+        depends_on: parse_depends_on(&service["depends_on"]),
     })
+}
+
+/// `depends_on` in forma breve (lista) o estesa (mappa con le condizioni).
+fn parse_depends_on(value: &Yaml) -> Vec<String> {
+    match value {
+        Yaml::Array(items) => items.iter().filter_map(scalar).collect(),
+        Yaml::Hash(entries) => entries.keys().filter_map(scalar).collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn is_remote_context(context: &str) -> bool {
@@ -220,6 +234,7 @@ pub fn compose_target(
             file: file.path.display().to_string(),
             service: service.name.clone(),
         },
+        depends_on: service.depends_on.clone(),
     })
 }
 
@@ -342,6 +357,7 @@ services:
         VERSION: 3
       platforms: ["linux/amd64", "linux/arm64"]
   worker:
+    depends_on: [api]
     build:
       context: ./api
       args:
@@ -359,6 +375,13 @@ services:
         .unwrap();
         let names: Vec<_> = compose.services.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["api", "web", "worker"]);
+        assert_eq!(compose.services[2].depends_on, ["api"]);
+        let long = parse_compose(
+            path,
+            "services:\n  a:\n    build: .\n    depends_on:\n      b:\n        condition: service_healthy\n",
+        )
+        .unwrap();
+        assert_eq!(long.services[0].depends_on, ["b"]);
 
         let web = &compose.services[1];
         assert_eq!(web.context, pathkey::absolute(Path::new("/w/shop/web")));

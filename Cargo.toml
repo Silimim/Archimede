@@ -11,11 +11,14 @@ publish = false
 [workspace.dependencies]
 archimede-core = { path = "crates/archimede-core" }
 
+bollard = "0.22.0"
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 directories = "6.0.0"
 flate2 = "1.1.11"
+fs4 = "1.1.1"
 globset = "0.4.22"
 gix = { version = "0.91.0", default-features = false, features = ["max-performance", "revision", "sha1", "status"] }
+keyring = "4.2.0"
 notify = "9.0.0"
 notify-debouncer-full = "0.8.0"
 process-wrap = { version = "11.1.0", default-features = false, features = ["tokio1", "creation-flags", "job-object", "kill-on-drop", "process-group"] }

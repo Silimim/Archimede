@@ -172,6 +172,13 @@ pub trait ServiceResolver: Send + Sync {
     ///
     /// `NODE_NOT_FOUND` se il nodo non esiste.
     fn resolve(&self, node_id: &str) -> crate::Result<ResolvedNode>;
+
+    /// Target Docker dei servizi, con le impostazioni effettive del loro progetto (Fase
+    /// 4). Un servizio senza target o non più presente non compare.
+    fn docker_services(&self, services: &[ServiceRef]) -> Vec<crate::model::DockerServiceInfo> {
+        let _ = services;
+        Vec::new()
+    }
 }
 
 /// Ritorno di un servizio al suo stato di partenza.

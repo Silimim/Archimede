@@ -25,6 +25,7 @@ use super::config::{ArchimedeConfig, ConfigFile, ServiceConfig};
 use super::docker;
 use super::pathkey;
 use super::scan::{FolderScan, RepoScan, RootScan};
+use crate::model::DockerDefaults;
 use crate::model::{
     DockerTarget, DockerTargetSource, GroupNode, HealthReason, HealthSummary, NameSource,
     OrphanReason, OverrideSet, ProjectNode, ProjectOrigin, RootNode, ServiceNode, WorkspaceRoot,
@@ -399,6 +400,7 @@ pub fn build_tree(
         services.sort_by_key(|s| sort_key(&s.name, &s.id));
 
         let mut own_reasons = Vec::new();
+        let mut docker_defaults = DockerDefaults::default();
         let (mut name, mut name_source, origin, anchor_path, mut registry) =
             if let Some(auto) = autos.get(&key) {
                 let config = match auto.origin {
@@ -421,6 +423,7 @@ pub fn build_tree(
                                 source = NameSource::Config;
                             }
                             registry = project.registry.clone();
+                            docker_defaults = project.docker_defaults();
                         }
                     }
                     Some(Err(message)) if auto.origin != ProjectOrigin::AutoSingle => {
@@ -490,6 +493,7 @@ pub fn build_tree(
             color,
             icon,
             registry,
+            docker_defaults,
             services,
             health,
         });
@@ -595,5 +599,6 @@ fn config_target(name: &str, file: &ConfigFile, config: &ServiceConfig) -> Docke
         source: DockerTargetSource::Config {
             file: file.path.clone(),
         },
+        depends_on: Vec::new(),
     }
 }

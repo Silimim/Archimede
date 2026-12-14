@@ -42,6 +42,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "jobs",
         sql: include_str!("sql/0003_jobs.sql"),
     },
+    Migration {
+        version: 4,
+        name: "docker",
+        sql: include_str!("sql/0004_docker.sql"),
+    },
 ];
 
 /// Esito di [`migrate`].
