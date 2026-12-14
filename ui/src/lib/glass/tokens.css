@@ -104,6 +104,9 @@
   --bubble-shade: rgb(10 6 30 / 0.42);
   --bubble-highlight: rgb(255 255 255 / 0.5);
 
+  /* Quanto colore di stato nei testi colorati (badge, etichette): il resto è --text.
+     Nel tema chiaro serve più --text per restare sopra 4.5:1 a 11px (§6.5). */
+  --state-text-mix: 82%;
   --state-ok: oklch(0.78 0.12 155);
   --state-run: oklch(0.75 0.13 230);
   --state-warn: oklch(0.82 0.14 80);
@@ -148,6 +151,7 @@
   --bubble-shade: rgb(60 60 120 / 0.14);
   --bubble-highlight: rgb(255 255 255 / 0.9);
 
+  --state-text-mix: 55%;
   --state-ok: oklch(0.58 0.14 155);
   --state-run: oklch(0.56 0.15 240);
   --state-warn: oklch(0.64 0.15 70);

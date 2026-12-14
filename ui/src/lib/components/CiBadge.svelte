@@ -25,7 +25,7 @@
     border-radius: var(--radius-pill);
     background: color-mix(in oklch, var(--c) 16%, transparent);
     border: 1px solid color-mix(in oklch, var(--c) 38%, transparent);
-    color: color-mix(in oklch, var(--c) 82%, var(--text));
+    color: color-mix(in oklch, var(--c) var(--state-text-mix), var(--text));
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
     line-height: 1;
