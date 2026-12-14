@@ -1,5 +1,8 @@
 <script lang="ts">
   import type { Action } from 'svelte/action';
+  import type { CiState } from '../bindings';
+  import { CI_META, ciActive, ciText } from '../github';
+  import Icon from '../glass/Icon.svelte';
   import HealthRing from '../glass/HealthRing.svelte';
   import StateBadge from '../glass/StateBadge.svelte';
   import { healthDescription } from '../glass/health';
@@ -13,6 +16,7 @@
     tabbable = false,
     index = 0,
     place,
+    ci = null,
   }: {
     node: SceneNode;
     /** Bolla al centro del livello (il nodo in cui si è entrati). */
@@ -24,6 +28,8 @@
     index?: number;
     /** Registra l'elemento per il posizionamento imperativo (transform). */
     place?: Action<HTMLElement, string>;
+    /** Stato della CI di GitHub (solo servizi con run sul branch). */
+    ci?: CiState | null;
   } = $props();
 
   const size = $derived(node.radius * 2);
@@ -52,6 +58,7 @@
         ? node.subtitle
         : node.subtitle && t('bubble.branch', { branch: node.subtitle }),
       t('bubble.state', { state: healthDescription(health) }),
+      ci ? t('bubble.ci', { state: ciText(ci) }) : '',
       core ? '' : node.enterable ? t('bubble.hintEnter') : t('bubble.hintSelect'),
     ]
       .filter(Boolean)
@@ -103,6 +110,16 @@
       {#if badge}
         <span class="badge" aria-hidden="true">
           <StateBadge state={badge.state} count={badge.count} compact />
+        </span>
+      {/if}
+      {#if ci}
+        <span
+          class="ci"
+          class:active={ciActive(ci)}
+          aria-hidden="true"
+          style:--c={CI_META[ci].color}
+        >
+          <Icon name={CI_META[ci].icon} size={12} />
         </span>
       {/if}
     </button>
@@ -271,6 +288,36 @@
     right: 2%;
     border-radius: var(--radius-pill);
     background: var(--bg-elevated);
+  }
+
+  /* Badge della CI: in basso a destra, l'icona dice lo stato (non solo il colore). */
+  .ci {
+    position: absolute;
+    right: 4%;
+    bottom: 4%;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: var(--radius-pill);
+    background: color-mix(in oklch, var(--c) 18%, var(--bg-elevated));
+    border: 1px solid color-mix(in oklch, var(--c) 45%, transparent);
+    color: color-mix(in oklch, var(--c) 85%, var(--text));
+  }
+
+  .ci.active :global(.icon) {
+    animation: spin 1.4s linear infinite;
+  }
+
+  :global(:root[data-idle='true']) .ci.active :global(.icon),
+  :global(:root[data-motion='reduced']) .ci.active :global(.icon) {
+    animation: none;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
 
   .selected::after,

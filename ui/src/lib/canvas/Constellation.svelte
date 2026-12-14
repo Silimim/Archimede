@@ -12,6 +12,8 @@
   import type { Action } from 'svelte/action';
   import { Spring } from 'svelte/motion';
   import { t, tn } from '../i18n';
+  import { ciBadge } from '../github';
+  import { github } from '../stores/github.svelte';
   import { nav } from '../stores/navigation.svelte';
   import { settings } from '../stores/settings.svelte';
   import { ui } from '../stores/ui.svelte';
@@ -724,6 +726,7 @@
             <Bubble
               {node}
               index={i}
+              ci={node.kind === 'service' ? ciBadge(github.forKey(node.id)) : null}
               selected={nav.selectedId === node.id}
               tabbable={tabId === node.id}
               place={layer.place}

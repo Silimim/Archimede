@@ -65,6 +65,7 @@ export const it = {
 
   'bubble.branch': 'branch {branch}',
   'bubble.state': 'Stato: {state}',
+  'bubble.ci': 'CI GitHub: {state}',
   'bubble.hintEnter': 'Invio per entrare, menu contestuale per le azioni',
   'bubble.hintSelect': 'Invio per i dettagli, menu contestuale per le azioni',
 
@@ -642,6 +643,56 @@ export const it = {
   'settings.aiSkipPermissions': 'Approva automaticamente i permessi dei tool',
   'settings.aiSkipPermissionsWarning':
     'Attenzione: l’agente può eseguire comandi e scrivere file senza chiedere. Restano vietati git e la cartella .git; usalo solo su repository di cui hai una copia.',
+  'ci.none': 'Nessun run',
+  'ci.queued': 'CI in coda',
+  'ci.running': 'CI in corso',
+  'ci.success': 'CI riuscita',
+  'ci.failure': 'CI fallita',
+  'ci.cancelled': 'CI annullata',
+  'ci.neutral': 'CI saltata',
+  'github.waiting': 'Lettura della CI in corso…',
+  'github.checkingAuth': 'Verifica dell’accesso a GitHub…',
+  'github.notAuthenticated':
+    'Nessun accesso a GitHub: esegui gh auth login oppure inserisci un token nelle impostazioni.',
+  'github.openSettings': 'Apri le impostazioni',
+  'github.headMismatch':
+    'L’ultimo run non è sul commit locale (HEAD): push mancante o CI non ancora partita.',
+  'github.workflows': 'Workflow sul branch',
+  'github.pulls': 'Pull request aperte',
+  'github.noPulls': 'Nessuna pull request aperta da questo branch.',
+  'github.draft': 'bozza',
+  'github.attempt': 'tentativo {n}',
+  'github.openRun': 'Apri il run su GitHub',
+  'github.openPull': 'Apri la pull request su GitHub',
+  'github.refresh': 'Controlla ora',
+  'github.fetch': 'Fetch (ahead/behind)',
+  'github.fetchStarted': 'Fetch avviato: ahead/behind si aggiornano a fine job.',
+  'github.openFailed': 'Impossibile aprire il link',
+  'github.refreshFailed': 'Controllo di GitHub non riuscito',
+  'github.rateLimited': 'Limite di richieste di GitHub raggiunto: controlli sospesi.',
+  'github.rateLimitedUntil':
+    'Limite di richieste di GitHub raggiunto: i controlli riprendono alle {time}.',
+  'github.issueRetry': '{message} (nuovo tentativo alle {time})',
+  'github.demoCommit': 'Aggiorna le dipendenze',
+  'github.demoPull': 'Modifiche da {branch}',
+  'settings.ghConnectedCli': 'Accesso come {login} con il token della GitHub CLI (gh auth token).',
+  'settings.ghConnectedKeyring':
+    'Accesso come {login} con il token salvato nel keyring di sistema.',
+  'settings.ghNoLogin':
+    'GitHub CLI trovata ma senza accesso: esegui gh auth login, oppure inserisci un token.',
+  'settings.ghMissing':
+    'GitHub CLI non trovata: inserisci un token personale (sola lettura basta) oppure installa gh.',
+  'settings.ghChecking': 'Verifica dell’accesso in corso…',
+  'settings.ghRate': 'Richieste rimaste: {remaining} su {limit}',
+  'settings.ghRateReset': 'si azzerano alle {time}',
+  'settings.ghToken': 'Token personale',
+  'settings.ghTokenStored': 'Token salvato (inseriscine uno nuovo per sostituirlo)',
+  'settings.ghTokenHelp':
+    'Usato solo se gh non dà un token. Basta un token fine-grained con permessi di sola lettura su Actions, Contents e Pull request; viene salvato nel keyring del sistema, mai su file.',
+  'settings.ghTokenSave': 'Salva token',
+  'settings.ghTokenRemove': 'Rimuovi token',
+  'settings.ghRecheck': 'Verifica di nuovo',
+  'settings.ghTokenSavedToast': 'Token salvato: accesso come {login}',
 } as const;
 
 export type MessageKey = keyof typeof it;
