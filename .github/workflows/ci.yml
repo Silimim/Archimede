@@ -84,6 +84,14 @@ jobs:
       - name: Test Rust
         run: cargo test --workspace --locked
 
+      # Build e push reali verso un `registry:2` locale (Fase 4): il runner Linux ha Docker e
+      # buildx; su Windows i runner non hanno un daemon Linux, quindi il test resta escluso.
+      - name: Test Docker (registry:2 locale)
+        if: runner.os == 'Linux'
+        env:
+          ARCHIMEDE_DOCKER_TESTS: '1'
+        run: cargo test -p archimede-core --test docker_engine --locked
+
       # Il test `export_bindings_to_ui` rigenera i binding: devono coincidere con quelli
       # committati, altrimenti contratto Rust e UI non sono allineati.
       - name: Binding TypeScript aggiornati
