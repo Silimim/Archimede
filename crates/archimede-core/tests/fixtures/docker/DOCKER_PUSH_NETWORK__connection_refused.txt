@@ -1,0 +1,9 @@
+# op: push
+# exit: 1
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+The push refers to repository [127.0.0.1:5999/archimede-fx/ok]
+3c7f4023b516: Waiting
+8127318b3a2b: Waiting
+25f1d6b1951a: Waiting
+44136fa355b3: Waiting
+failed to do request: Head "https://127.0.0.1:5999/v2/archimede-fx/ok/blobs/sha256:8127318b3a2b41c906e36e6a718404f1951269c86be76e9e5c3107cea3a4362e": dial tcp 127.0.0.1:5999: connect: connection refused

@@ -1,0 +1,9 @@
+# op: push
+# exit: 1
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+The push refers to repository [127.0.0.1:5802/fivexx/app]
+3c7f4023b516: Waiting
+8127318b3a2b: Waiting
+25f1d6b1951a: Waiting
+44136fa355b3: Waiting
+unknown: unexpected status from POST request to http://127.0.0.1:5802/v2/fivexx/app/blobs/uploads/?mount=sha256:8127318b3a2b41c906e36e6a718404f1951269c86be76e9e5c3107cea3a4362e&from=archimede-fx/ok: 503 Service Unavailable

@@ -1,0 +1,42 @@
+# op: build
+# exit: 1
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 136B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/alpine:3.20
+#2 DONE 0.3s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [1/5] FROM docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+#4 resolve docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc 0.0s done
+#4 DONE 0.0s
+
+#5 [2/5] WORKDIR /app
+#5 CACHED
+
+#6 [3/5] RUN echo preparazione
+#6 CACHED
+
+#7 [4/5] RUN echo "compilazione" && exit 3
+#7 0.150 compilazione
+#7 ERROR: process "/bin/sh -c echo \"compilazione\" && exit 3" did not complete successfully: exit code: 3
+------
+ > [4/5] RUN echo "compilazione" && exit 3:
+0.150 compilazione
+------
+Dockerfile:4
+--------------------
+   2 |     WORKDIR /app
+   3 |     RUN echo preparazione
+   4 | >>> RUN echo "compilazione" && exit 3
+   5 |     RUN echo mai
+   6 |     
+--------------------
+ERROR: failed to build: failed to solve: process "/bin/sh -c echo \"compilazione\" && exit 3" did not complete successfully: exit code: 3

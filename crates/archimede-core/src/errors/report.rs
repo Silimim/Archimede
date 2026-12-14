@@ -101,6 +101,21 @@ impl ErrorReport {
         }
         let _ = writeln!(md, "\nSuggerimento: {}", e.suggestion);
 
+        if let Some(location) = &e.location
+            && (location.step.is_some() || location.line.is_some())
+        {
+            let _ = writeln!(md, "\n## Step fallito");
+            let step = location.step.as_deref().unwrap_or("—");
+            match location.file_line() {
+                Some(at) => {
+                    let _ = writeln!(md, "{step}   ({at})");
+                }
+                None => {
+                    let _ = writeln!(md, "{step}");
+                }
+            }
+        }
+
         let _ = writeln!(md, "\n## Estratto del log (righe rilevanti)");
         if self.excerpt.is_empty() {
             let _ = writeln!(md, "(nessun output)");
@@ -117,10 +132,21 @@ impl ErrorReport {
             let _ = writeln!(md, "{fence}");
         }
 
-        if !e.files.is_empty() {
+        let located = e.location.as_ref().and_then(|l| {
+            l.file.as_ref().map(|file| match l.line {
+                Some(line) => format!("{file} (riga {line})"),
+                None => file.clone(),
+            })
+        });
+        if !e.files.is_empty() || located.is_some() {
             let _ = writeln!(md, "\n## File coinvolti");
+            if let Some(located) = &located {
+                let _ = writeln!(md, "- {located}");
+            }
             for file in &e.files {
-                let _ = writeln!(md, "- {file}");
+                if e.location.as_ref().and_then(|l| l.file.as_ref()) != Some(file) {
+                    let _ = writeln!(md, "- {file}");
+                }
             }
         }
 
@@ -212,6 +238,21 @@ mod tests {
         ] {
             assert!(md.contains(needle), "manca «{needle}» in:\n{md}");
         }
+    }
+
+    #[test]
+    fn markdown_shows_the_failed_step_and_line() {
+        let mut r = report();
+        r.error = OpError::new(codes::DOCKER_BUILD_STEP_FAILED).with_location(
+            crate::errors::ErrorLocation {
+                step: Some("#12 [build 5/7] RUN npm ci".into()),
+                file: Some("Dockerfile".into()),
+                line: Some(14),
+            },
+        );
+        let md = r.to_markdown();
+        assert!(md.contains("## Step fallito\n#12 [build 5/7] RUN npm ci   (Dockerfile:14)"));
+        assert!(md.contains("## File coinvolti\n- Dockerfile (riga 14)"));
     }
 
     #[test]

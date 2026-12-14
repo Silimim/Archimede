@@ -1,0 +1,9 @@
+# op: push
+# exit: 1
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+The push refers to repository [127.0.0.1:5802/noauth/app]
+44136fa355b3: Waiting
+25f1d6b1951a: Waiting
+8127318b3a2b: Waiting
+3c7f4023b516: Waiting
+push access denied, repository does not exist or may require authorization: authorization failed: no basic auth credentials

@@ -1,0 +1,36 @@
+# op: build
+# exit: 1
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 75B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/alpine:3.20
+#2 DONE 0.3s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [internal] load build context
+#4 transferring context: 2B done
+#4 DONE 0.0s
+
+#5 [2/2] COPY manca.txt /app/
+#5 ERROR: failed to calculate checksum of ref jmcixe7sejfw8mzzk7e268ejt::ywyvb3366nmjcon1oo4f9wwdh: "/manca.txt": not found
+
+#6 [1/2] FROM docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+#6 resolve docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc done
+#6 CANCELED
+------
+ > [2/2] COPY manca.txt /app/:
+------
+Dockerfile:2
+--------------------
+   1 |     FROM alpine:3.20
+   2 | >>> COPY manca.txt /app/
+   3 |     
+--------------------
+ERROR: failed to build: failed to solve: failed to compute cache key: failed to calculate checksum of ref jmcixe7sejfw8mzzk7e268ejt::ywyvb3366nmjcon1oo4f9wwdh: "/manca.txt": not found

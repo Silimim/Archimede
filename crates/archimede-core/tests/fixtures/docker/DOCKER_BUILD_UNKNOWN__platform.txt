@@ -1,0 +1,4 @@
+# op: build
+# exit: 1
+# docker: 29.9.2/29.9.2 buildx v0.38.1
+ERROR: failed to build: "foo/bar/baz/qux": cannot parse platform specifier: invalid argument
