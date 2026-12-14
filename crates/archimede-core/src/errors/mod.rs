@@ -50,6 +50,7 @@ pub mod codes {
     pub const ENV_GIT_TOO_OLD: &str = "ENV_GIT_TOO_OLD";
     pub const ENV_DISK_LOW: &str = "ENV_DISK_LOW";
     pub const ENV_DOCKER_MISSING: &str = "ENV_DOCKER_MISSING";
+    pub const ENV_PATH_TOO_LONG: &str = "ENV_PATH_TOO_LONG";
     pub const ENV_UNKNOWN: &str = "ENV_UNKNOWN";
 
     pub const GIT_REPO_INVALID: &str = "GIT_REPO_INVALID";
@@ -165,6 +166,13 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         false,
         "la versione di git installata è troppo vecchia",
         "Aggiorna git almeno alla versione 2.23.",
+    ),
+    spec(
+        ENV_PATH_TOO_LONG,
+        C::Env,
+        false,
+        "la cartella del repository supera il limite di 260 caratteri di Windows",
+        "Sposta il repository in un percorso più corto, oppure abilita i percorsi lunghi di Windows (LongPathsEnabled) ed esegui git config --system core.longpaths true.",
     ),
     spec(
         ENV_DISK_LOW,

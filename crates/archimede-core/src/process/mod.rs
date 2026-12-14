@@ -225,6 +225,20 @@ impl Tail {
     }
 }
 
+/// L'avvio è fallito perché Windows rifiuta la cartella di lavoro oltre `MAX_PATH`
+/// (`ERROR_DIRECTORY`, 267): i processi non possono lavorare lì senza i percorsi lunghi
+/// abilitati nel sistema.
+pub fn cwd_too_long(error: &std::io::Error, spec: &ProcessSpec) -> bool {
+    /// `MAX_PATH` meno lo spazio per un nome di file 8.3, il limite delle cartelle.
+    const MAX_DIR: usize = 248;
+    cfg!(windows)
+        && error.raw_os_error() == Some(267)
+        && spec
+            .cwd
+            .as_ref()
+            .is_some_and(|cwd| cwd.as_os_str().len() >= MAX_DIR)
+}
+
 /// Esegue un comando fino alla fine, al timeout o all'annullamento.
 ///
 /// # Errors

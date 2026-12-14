@@ -394,7 +394,9 @@ impl StepContext {
         self.log.system(&format!("$ {command}"));
         let sink: Arc<dyn LineSink> = Arc::new(LogSink(Arc::clone(&self.log)));
         let mut out = process::run(&spec, sink, &self.cancel).await.map_err(|e| {
-            let code = if e.kind() == std::io::ErrorKind::NotFound {
+            let code = if process::cwd_too_long(&e, &spec) {
+                codes::ENV_PATH_TOO_LONG
+            } else if e.kind() == std::io::ErrorKind::NotFound {
                 match self.tool {
                     Tool::Git => codes::ENV_GIT_MISSING,
                     Tool::Docker => codes::ENV_DOCKER_MISSING,

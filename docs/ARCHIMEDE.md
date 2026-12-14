@@ -427,7 +427,7 @@ Ogni errore ha **codice stabile**, **categoria**, **ritentabile sì/no**, **mess
 
 | Categoria | Esempi di codice | Ritentabile |
 |-----------|------------------|:-----------:|
-| `ENV` — ambiente | `ENV_GIT_MISSING`, `ENV_DISK_LOW` | no |
+| `ENV` — ambiente | `ENV_GIT_MISSING`, `ENV_DISK_LOW`, `ENV_PATH_TOO_LONG` | no |
 | `GIT` | `GIT_DIRTY_WORKTREE`, `GIT_BRANCH_NOT_FOUND`, `GIT_AUTH_FAILED`, `GIT_NOT_FAST_FORWARD`, `GIT_CHECKOUT_CONFLICT`, `GIT_NETWORK` | solo `GIT_NETWORK` |
 | `DOCKER_BUILD` | `DOCKER_BUILD_STEP_FAILED`, `DOCKER_BUILD_BASE_IMAGE_PULL`, `DOCKER_BUILD_OOM` | solo pull base image |
 | `DOCKER_PUSH` | `DOCKER_PUSH_DENIED`, `DOCKER_PUSH_NETWORK`, `DOCKER_REGISTRY_RATE_LIMIT`, `DOCKER_REGISTRY_5XX` | rete, rate limit, 5xx |
