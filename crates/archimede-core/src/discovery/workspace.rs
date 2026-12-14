@@ -27,6 +27,7 @@ use super::grouping::{self, Orphans};
 use super::pathkey::{self, is_within, path_key};
 use super::scan::{self, ExcludeMatcher, RootScan};
 use super::watcher::{self, FsWatcher, WatchBatch, WatchTarget};
+use crate::adapters::git;
 use crate::engine::model::{OpsOverlay, ResolvedNode, ServiceRef, ServiceResolver};
 use crate::model::{
     ExclusionView, GroupNode, Health, HealthChange, HealthCounts, HealthReason, HealthSummary,
@@ -391,12 +392,31 @@ impl Workspace {
     /// test). Tocca solo i nodi coinvolti.
     pub fn handle_changes(&self, paths: &BTreeSet<PathBuf>) {
         let _scan = lock(&self.inner.scan_lock);
-        let (plan, roots, excluded, mut scans) = {
+        let (mut plan, repo_paths) = {
             let state = lock(&self.inner.state);
             let plan = plan_changes(&state.roots, &state.scans, &state.excluded_keys(), paths);
-            if plan.is_empty() {
-                return;
-            }
+            let repo_paths: HashMap<String, PathBuf> = plan
+                .worktree
+                .keys()
+                .filter_map(|(root_id, key)| {
+                    let scan = state.scans.get(root_id)?;
+                    let repo = scan.repos.iter().find(|r| &r.key == key)?;
+                    Some((key.clone(), repo.path.clone()))
+                })
+                .collect();
+            (plan, repo_paths)
+        };
+        // Fuori dal lock dello stato: gix legge indice e `.gitignore`.
+        plan.resolve_ignored(|key, changed| {
+            repo_paths
+                .get(key)
+                .is_some_and(|path| git::all_ignored(path, changed))
+        });
+        if plan.is_empty() {
+            return;
+        }
+        let (roots, excluded, mut scans) = {
+            let state = lock(&self.inner.state);
             let affected: BTreeSet<u32> = plan.affected_roots();
             let scans: BTreeMap<u32, RootScan> = state
                 .scans
@@ -404,7 +424,7 @@ impl Workspace {
                 .filter(|(id, _)| affected.contains(id))
                 .map(|(id, s)| (*id, s.clone()))
                 .collect();
-            (plan, state.roots.clone(), state.excluded_keys(), scans)
+            (state.roots.clone(), state.excluded_keys(), scans)
         };
         tracing::debug!(?plan, "modifiche dal filesystem");
 
@@ -1188,12 +1208,32 @@ pub struct ChangePlan {
     pub files: BTreeSet<(u32, String)>,
     /// Repository di cui rileggere solo lo stato git.
     pub git: BTreeSet<(u32, String)>,
+    /// File del worktree modificati (fuori da `.git`): lo stato git si rilegge solo se
+    /// almeno uno non è ignorato da git ([`ChangePlan::resolve_ignored`]).
+    pub worktree: BTreeMap<(u32, String), Vec<PathBuf>>,
 }
 
 impl ChangePlan {
     /// Nessun aggiornamento necessario.
     pub fn is_empty(&self) -> bool {
-        self.structure.is_empty() && self.files.is_empty() && self.git.is_empty()
+        self.structure.is_empty()
+            && self.files.is_empty()
+            && self.git.is_empty()
+            && self.worktree.is_empty()
+    }
+
+    /// Sposta in [`ChangePlan::git`] i repository con modifiche nel worktree non tutte
+    /// ignorate; `all_ignored(chiave del repo, percorsi)` decide. I repository già da
+    /// rileggere per altri motivi non vengono controllati.
+    pub fn resolve_ignored(&mut self, mut all_ignored: impl FnMut(&str, &[PathBuf]) -> bool) {
+        for (id, paths) in std::mem::take(&mut self.worktree) {
+            let pending = self.structure.contains(&id.0)
+                || self.files.contains(&id)
+                || self.git.contains(&id);
+            if !pending && !all_ignored(&id.1, &paths) {
+                self.git.insert(id);
+            }
+        }
     }
 
     fn affected_roots(&self) -> BTreeSet<u32> {
@@ -1301,7 +1341,10 @@ pub fn plan_changes(
             {
                 plan.files.insert((repo.root_id, repo.key.to_owned()));
             } else {
-                plan.git.insert((repo.root_id, repo.key.to_owned()));
+                plan.worktree
+                    .entry((repo.root_id, repo.key.to_owned()))
+                    .or_default()
+                    .push(path.clone());
             }
             continue;
         }
@@ -1472,7 +1515,32 @@ mod tests {
         );
         assert!(p.is_empty(), "rumore di git ignorato: {p:?}");
 
-        let p = plan(&roots, &scans, &["shop/api/src/main.rs"]);
+        let mut p = plan(&roots, &scans, &["shop/api/src/main.rs"]);
+        assert!(p.git.is_empty());
+        assert_eq!(
+            p.worktree.keys().cloned().collect::<Vec<_>>(),
+            vec![api.clone()]
+        );
+        p.resolve_ignored(|_, _| false);
+        assert_eq!(p.git, BTreeSet::from([api.clone()]));
+        assert!(p.worktree.is_empty());
+
+        // Solo file ignorati da git: nulla da rileggere.
+        let mut p = plan(&roots, &scans, &["shop/api/dist/bundle.js"]);
+        p.resolve_ignored(|key, paths| {
+            assert_eq!(key, api.1);
+            assert!(paths[0].ends_with("bundle.js"));
+            true
+        });
+        assert!(p.is_empty(), "{p:?}");
+
+        // Repository già da rileggere per altri motivi: il controllo non serve.
+        let mut p = plan(
+            &roots,
+            &scans,
+            &["shop/api/.git/HEAD", "shop/api/dist/a.js"],
+        );
+        p.resolve_ignored(|_, _| panic!("controllo inutile"));
         assert_eq!(p.git, BTreeSet::from([api.clone()]));
 
         let p = plan(

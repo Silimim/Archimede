@@ -36,6 +36,66 @@ pub struct GitRead {
     pub dirs: GitDirs,
 }
 
+/// Tutti i `paths` (assoluti, dentro il worktree del repository in `repo_path`) sono
+/// ignorati da git: non tracciati e coperti da `.gitignore`, `.git/info/exclude` o dalle
+/// esclusioni globali. Serve al watcher per non rileggere lo stato quando cambiano solo
+/// file ignorati (`dist/`, `.venv/`, log, …). Nel dubbio (repository non apribile,
+/// percorso fuori dal worktree) restituisce `false`: lo stato si rilegge.
+pub fn all_ignored(repo_path: &Path, paths: &[PathBuf]) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    let Ok(repo) = gix::open(repo_path) else {
+        return false;
+    };
+    let Some(workdir) = repo.workdir().map(Path::to_path_buf) else {
+        return false;
+    };
+    let Ok(index) = repo.index_or_empty() else {
+        return false;
+    };
+    let Ok(mut excludes) = repo.excludes(
+        &index,
+        None,
+        gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+    ) else {
+        return false;
+    };
+    paths.iter().all(|path| {
+        let Some(rel) = path
+            .strip_prefix(&workdir)
+            .or_else(|_| path.strip_prefix(repo_path))
+            .ok()
+            .filter(|r| !r.as_os_str().is_empty())
+        else {
+            return false;
+        };
+        let Ok(rel_bytes) = gix::path::into_bstr(rel) else {
+            return false;
+        };
+        let rel_bytes = gix::path::to_unix_separators_on_windows(rel_bytes);
+        // Un file tracciato cambia lo stato anche se un pattern lo coprirebbe.
+        if index.entry_by_path(rel_bytes.as_ref()).is_some() {
+            return false;
+        }
+        let is_dir = path.is_dir();
+        if is_dir {
+            let mut prefix = rel_bytes.clone().into_owned();
+            prefix.push(b'/');
+            if index
+                .prefixed_entries(prefix.as_bstr())
+                .is_some_and(|e| !e.is_empty())
+            {
+                return false;
+            }
+        }
+        let mode = is_dir.then_some(gix::index::entry::Mode::DIR);
+        excludes
+            .at_entry(rel_bytes.as_ref(), mode)
+            .is_ok_and(|platform| platform.is_excluded())
+    })
+}
+
 /// Legge lo stato git del repository in `path` (cartella con `.git` directory o file).
 ///
 /// # Errors
