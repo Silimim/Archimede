@@ -121,8 +121,11 @@ export const commands = {
 	 * rifà l'autenticazione. Il token non torna mai alla UI.
 	 */
 	setGithubToken: (token: string | null, options?: InvokeOptions) => typedError<GithubAuthStatus_Serialize, CommandError>(__TAURI_INVOKE("set_github_token", { token }, options)),
-	/** Servizi visibili nella UI e finestra attiva: solo allora si interroga GitHub (§10). */
-	githubWatch: (visible: string[], active: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("github_watch", { visible, active }, options)),
+	/**
+	 * Servizi visibili nella UI (polling adattivo), servizi di sfondo dentro le bolle a
+	 * schermo (solo ogni 5 minuti) e finestra attiva: solo allora si interroga GitHub (§10).
+	 */
+	githubWatch: (visible: string[], background: string[], active: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("github_watch", { visible, background, active }, options)),
 	/** Rilegge subito lo stato GitHub di un servizio. */
 	githubRefresh: (serviceId: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("github_refresh", { serviceId }, options)),
 	/** Ultimi stati GitHub noti dei servizi. */

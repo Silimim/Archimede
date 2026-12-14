@@ -286,12 +286,20 @@ async fn monitor_polls_only_visible_services_with_an_active_window() {
     monitor.set_targets(vec![target()]);
 
     // Visibile ma finestra non attiva: nessuna richiesta.
-    monitor.set_watch(BTreeSet::from(["svc-shop".to_owned()]), false);
+    monitor.set_watch(
+        BTreeSet::from(["svc-shop".to_owned()]),
+        BTreeSet::new(),
+        false,
+    );
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(server.received_requests().await.unwrap().is_empty());
 
     // Finestra attiva: stato, fallimento da importare, poi solo 304.
-    monitor.set_watch(BTreeSet::from(["svc-shop".to_owned()]), true);
+    monitor.set_watch(
+        BTreeSet::from(["svc-shop".to_owned()]),
+        BTreeSet::new(),
+        true,
+    );
     wait_for(&events, |e| {
         e.iter()
             .filter(|e| matches!(e, GithubEvent::Status(_)))
@@ -299,7 +307,7 @@ async fn monitor_polls_only_visible_services_with_an_active_window() {
             >= 3
     })
     .await;
-    monitor.set_watch(BTreeSet::new(), true);
+    monitor.set_watch(BTreeSet::new(), BTreeSet::new(), true);
     tokio::time::sleep(Duration::from_millis(250)).await;
     let snapshot = server.received_requests().await.unwrap().len();
 
@@ -392,7 +400,8 @@ async fn rate_limit_pauses_the_monitor() {
     second.service_id = "svc-other".into();
     monitor.set_targets(vec![target(), second]);
     monitor.set_watch(
-        BTreeSet::from(["svc-shop".to_owned(), "svc-other".to_owned()]),
+        BTreeSet::from(["svc-shop".to_owned()]),
+        BTreeSet::from(["svc-other".to_owned()]),
         true,
     );
     wait_for(&events, |e| {

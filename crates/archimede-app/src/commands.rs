@@ -586,17 +586,20 @@ pub async fn set_github_token(
         .map_err(|e| CommandError::new(&e.code, e.to_string()))
 }
 
-/// Servizi visibili nella UI e finestra attiva: solo allora si interroga GitHub (§10).
+/// Servizi visibili nella UI (polling adattivo), servizi di sfondo dentro le bolle a
+/// schermo (solo ogni 5 minuti) e finestra attiva: solo allora si interroga GitHub (§10).
 #[tauri::command]
 pub async fn github_watch(
     state: State<'_, CoreState>,
     visible: Vec<String>,
+    background: Vec<String>,
     active: bool,
 ) -> Result<(), CommandError> {
-    core(&state)?
-        .github
-        .monitor
-        .set_watch(visible.into_iter().collect(), active);
+    core(&state)?.github.monitor.set_watch(
+        visible.into_iter().collect(),
+        background.into_iter().collect(),
+        active,
+    );
     Ok(())
 }
 

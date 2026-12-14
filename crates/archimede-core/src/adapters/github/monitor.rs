@@ -3,7 +3,9 @@
 //!
 //! - Si controllano **solo i servizi visibili** nella UI e **solo con la finestra attiva**:
 //!   a finestra nascosta o senza focus il ciclo resta fermo su una notifica, senza timer
-//!   (CPU a riposo ~0%).
+//!   (CPU a riposo ~0%). I servizi "di sfondo" (dentro le bolle a schermo di progetti e
+//!   gruppi) si controllano solo ogni 5 minuti e senza PR: basta per accorgersi di una CI
+//!   fallita, che diventa un errore e colora la bolla del progetto.
 //! - **Polling adattivo** per servizio: CI in corso → ogni 20 s; stato cambiato da poco →
 //!   ogni minuto; altrimenti ogni 5 minuti. Le PR si rileggono ogni 5 minuti. Errori con
 //!   backoff esponenziale; con poche richieste rimaste gli intervalli si allungano, con il
@@ -185,6 +187,7 @@ impl Entry {
 struct State {
     entries: BTreeMap<String, Entry>,
     visible: BTreeSet<String>,
+    background: BTreeSet<String>,
     forced: BTreeSet<String>,
     active: bool,
     /// Pausa globale per limite esaurito.
@@ -312,14 +315,18 @@ impl GithubMonitor {
         }
     }
 
-    /// Servizi visibili nella UI e finestra attiva (visibile e con il focus).
-    pub fn set_watch(&self, visible: BTreeSet<String>, active: bool) {
+    /// Servizi visibili nella UI (bolle dei servizi, servizio nell'inspector), servizi di
+    /// sfondo (dentro le bolle di progetti e gruppi a schermo) e finestra attiva (visibile
+    /// e con il focus).
+    pub fn set_watch(&self, visible: BTreeSet<String>, background: BTreeSet<String>, active: bool) {
         {
             let mut state = lock(&self.inner.state);
-            if state.visible == visible && state.active == active {
+            if state.visible == visible && state.background == background && state.active == active
+            {
                 return;
             }
             state.visible = visible;
+            state.background = background;
             state.active = active;
         }
         self.inner.notify.notify_one();
@@ -354,8 +361,18 @@ impl GithubMonitor {
     }
 }
 
+/// Un servizio da controllare ora.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Due {
+    id: String,
+    /// Rileggere anche le PR.
+    pulls: bool,
+    /// Visibile o richiesto: polling adattivo completo (altrimenti di sfondo).
+    focused: bool,
+}
+
 /// Servizi da controllare ora e attesa fino al prossimo controllo (`None`: nessun timer).
-fn due(state: &State, has_api: bool, now: Instant) -> (Vec<(String, bool)>, Option<Duration>) {
+fn due(state: &State, has_api: bool, now: Instant) -> (Vec<Due>, Option<Duration>) {
     if !has_api {
         return (Vec::new(), None);
     }
@@ -367,13 +384,24 @@ fn due(state: &State, has_api: bool, now: Instant) -> (Vec<(String, bool)>, Opti
     let mut ready = Vec::new();
     let mut next: Option<Instant> = None;
     for (id, entry) in &state.entries {
-        let wanted = state.forced.contains(id) || (state.active && state.visible.contains(id));
+        let forced = state.forced.contains(id);
+        let focused = forced || (state.active && state.visible.contains(id));
+        let wanted = focused || (state.active && state.background.contains(id));
         if !wanted || entry.in_flight {
             continue;
         }
-        let at = entry.next_runs.min(entry.next_pulls);
+        // Le PR servono solo nell'inspector: per lo sfondo conta solo la CI.
+        let at = if focused {
+            entry.next_runs.min(entry.next_pulls)
+        } else {
+            entry.next_runs
+        };
         if at <= now {
-            ready.push((id.clone(), entry.next_pulls <= now));
+            ready.push(Due {
+                id: id.clone(),
+                pulls: focused && entry.next_pulls <= now,
+                focused,
+            });
         } else {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
@@ -392,11 +420,11 @@ async fn run(inner: Arc<Inner>) {
         let (ready, wait) = {
             let mut state = lock(&inner.state);
             let (ready, wait) = due(&state, has_api, now);
-            for (id, _) in &ready {
-                if let Some(entry) = state.entries.get_mut(id) {
+            for item in &ready {
+                if let Some(entry) = state.entries.get_mut(&item.id) {
                     entry.in_flight = true;
                 }
-                state.forced.remove(id);
+                state.forced.remove(&item.id);
             }
             state.running = !ready.is_empty();
             (ready, wait)
@@ -414,7 +442,7 @@ async fn run(inner: Arc<Inner>) {
             continue;
         }
         let mut tasks = tokio::task::JoinSet::new();
-        for (id, with_pulls) in ready {
+        for item in ready {
             let task_inner = Arc::clone(&inner);
             tasks.spawn_on(
                 async move {
@@ -422,7 +450,7 @@ async fn run(inner: Arc<Inner>) {
                     else {
                         return;
                     };
-                    poll(&task_inner, &id, with_pulls).await;
+                    poll(&task_inner, &item.id, item.pulls, item.focused).await;
                 },
                 &inner.rt,
             );
@@ -466,7 +494,7 @@ async fn fetch(
     })
 }
 
-async fn poll(inner: &Arc<Inner>, id: &str, with_pulls: bool) {
+async fn poll(inner: &Arc<Inner>, id: &str, with_pulls: bool, focused: bool) {
     let api = inner
         .api
         .read()
@@ -531,7 +559,14 @@ async fn poll(inner: &Arc<Inner>, id: &str, with_pulls: bool) {
                 if changed {
                     entry.changed_at = now;
                 }
-                let mut interval = if ci.is_active() {
+                let mut interval = if !focused {
+                    // Sfondo: abbastanza per vedere una CI fallita, poco per il limite.
+                    if ci.is_active() {
+                        config.recent
+                    } else {
+                        config.idle
+                    }
+                } else if ci.is_active() {
                     config.active
                 } else if now.duration_since(entry.changed_at) < config.recent_window {
                     config.recent
@@ -666,7 +701,15 @@ mod tests {
         let state = state_with(&["a", "b"], &["a"], true);
         assert_eq!(due(&state, false, now), (vec![], None));
         let (ready, _) = due(&state, true, now);
-        assert_eq!(ready, vec![("a".to_owned(), true)], "solo i visibili");
+        assert_eq!(
+            ready,
+            vec![Due {
+                id: "a".into(),
+                pulls: true,
+                focused: true
+            }],
+            "solo i visibili"
+        );
 
         let inactive = state_with(&["a", "b"], &["a", "b"], false);
         assert_eq!(
@@ -677,7 +720,35 @@ mod tests {
 
         let mut forced = state_with(&["a", "b"], &[], false);
         forced.forced.insert("b".into());
-        assert_eq!(due(&forced, true, now).0, vec![("b".to_owned(), true)]);
+        assert_eq!(
+            due(&forced, true, now).0,
+            vec![Due {
+                id: "b".into(),
+                pulls: true,
+                focused: true
+            }]
+        );
+    }
+
+    #[test]
+    fn background_services_skip_pull_requests() {
+        let now = Instant::now() + Duration::from_millis(1);
+        let mut state = state_with(&["a"], &[], true);
+        state.background.insert("a".into());
+        assert_eq!(
+            due(&state, true, now).0,
+            vec![Due {
+                id: "a".into(),
+                pulls: false,
+                focused: false
+            }]
+        );
+        // PR scadute ma CI non ancora: lo sfondo non si sveglia per le PR.
+        let entry = state.entries.get_mut("a").unwrap();
+        entry.next_runs = now + Duration::from_secs(60);
+        let (ready, wait) = due(&state, true, now);
+        assert!(ready.is_empty());
+        assert_eq!(wait, Some(Duration::from_secs(60)));
     }
 
     #[test]
