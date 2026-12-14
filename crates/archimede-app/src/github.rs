@@ -37,8 +37,8 @@ pub struct Github {
 }
 
 /// Ciò che la UI ha a schermo e stato della finestra: il monitor interroga GitHub solo con
-/// la pagina visibile **e** la finestra con il focus (dagli eventi nativi della finestra:
-/// `document.hasFocus()` di WebView2 non è affidabile dopo un'attivazione dall'esterno).
+/// la pagina visibile **e** la finestra con il focus e non minimizzata (eventi nativi: in
+/// WebView2 la visibilità della pagina non cambia quando la finestra è minimizzata).
 #[derive(Debug, Default)]
 struct Watch {
     visible: BTreeSet<String>,
@@ -117,6 +117,13 @@ impl Github {
     }
 
     fn apply(&self, watch: &Watch) {
+        tracing::debug!(
+            visible = watch.visible.len(),
+            background = watch.background.len(),
+            shown = watch.shown,
+            focused = watch.focused,
+            "servizi GitHub da osservare"
+        );
         self.monitor.set_watch(
             watch.visible.clone(),
             watch.background.clone(),

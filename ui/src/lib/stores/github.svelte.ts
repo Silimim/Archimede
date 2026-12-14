@@ -2,8 +2,8 @@
  * GitHub (Fase 6): stato della CI e delle PR per servizio e autenticazione. Gli stati
  * arrivano dagli eventi `github_status_changed` / `github_auth_changed`; la UI dice al core
  * solo cosa è a schermo e se la pagina è visibile (`github_watch`). Il polling lo fa il
- * core, che prende il focus dagli eventi nativi della finestra (`document.hasFocus()` di
- * WebView2 non è affidabile): si ferma con la finestra nascosta o senza focus.
+ * core, che prende focus e minimizzazione dagli eventi nativi della finestra (in WebView2
+ * la visibilità della pagina non cambia quando la finestra è minimizzata).
  */
 import { isTauri } from '@tauri-apps/api/core';
 import { commands, events } from '../bindings';

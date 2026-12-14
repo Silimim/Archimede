@@ -118,12 +118,20 @@ pub fn run() {
         .manage(core)
         .invoke_handler(builder.invoke_handler())
         .on_window_event(|window, event| {
-            // Focus nativo della finestra principale: GitHub si interroga solo con il focus.
-            if let tauri::WindowEvent::Focused(focused) = event
-                && window.label() == "main"
-                && let state::CoreState::Ready(core) = window.state::<state::CoreState>().inner()
-            {
-                core.github.set_focused(*focused);
+            // GitHub si interroga solo con la finestra principale attiva: focus nativo e non
+            // minimizzata (minimizzare dall'esterno non sempre produce `Focused(false)`).
+            let focused = match event {
+                tauri::WindowEvent::Focused(focused) => *focused,
+                tauri::WindowEvent::Resized(_) => window.is_focused().unwrap_or(true),
+                _ => return,
+            };
+            if window.label() != "main" {
+                return;
+            }
+            let minimized = window.is_minimized().unwrap_or(false);
+            tracing::debug!(focused, minimized, "stato della finestra");
+            if let state::CoreState::Ready(core) = window.state::<state::CoreState>().inner() {
+                core.github.set_focused(focused && !minimized);
             }
         })
         .setup(move |app| {
