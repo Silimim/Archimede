@@ -97,6 +97,81 @@ jobs:
       - name: Binding TypeScript aggiornati
         run: git diff --exit-code -- ui/src/lib/bindings.ts
 
+  # E2E (Fase 7): l'app di debug pilotata con WebDriver tramite tauri-driver, con
+  # repository git veri in una cartella temporanea e un agy finto. Linux senza display:
+  # xvfb. Windows: msedgedriver della stessa versione di WebView2 (scripts/msedgedriver.mjs).
+  e2e:
+    name: E2E (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+          - name: Linux
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dipendenze di sistema (WebKitGTK 4.1, WebKitWebDriver, xvfb)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential file patchelf \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev \
+            webkit2gtk-driver xvfb
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Toolchain Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: tauri-driver
+        run: cargo install tauri-driver --version 2.2.0 --locked
+
+      - name: msedgedriver (versione di WebView2)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $driver = node scripts/msedgedriver.mjs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "E2E_MSEDGEDRIVER=$driver" >> $env:GITHUB_ENV
+
+      - name: Dipendenze npm
+        run: npm ci
+
+      - name: E2E (Windows)
+        if: runner.os == 'Windows'
+        env:
+          E2E_TMP: ${{ runner.temp }}/e2e
+        run: npm run e2e
+
+      - name: E2E (Linux, xvfb)
+        if: runner.os == 'Linux'
+        env:
+          E2E_TMP: ${{ runner.temp }}/e2e
+        run: xvfb-run --auto-servernum npm run e2e
+
+      - name: Log dell'app (se gli E2E falliscono)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-log-${{ runner.os }}
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/e2e/**/home/**/logs/*
+
   # Bundle installabili: build di release con LTO (lenta), quindi solo su main o a mano
   # ("Run workflow" su qualsiasi branch, anche quello di una PR). Job separato: runner,
   # disco e cache propri, e in parallelo ai controlli.
