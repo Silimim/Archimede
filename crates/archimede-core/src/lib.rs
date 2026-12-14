@@ -5,15 +5,20 @@
 //! `docs/ARCHIMEDE.md` §11): è testabile con `cargo test` e riutilizzabile da altre shell
 //! (una futura CLI, un runtime diverso).
 //!
-//! Stato attuale (Fase 0): percorsi config/dati, logging con `tracing`, SQLite con
-//! migrazioni incluse nel binario. Gli altri moduli sono scheletri che verranno riempiti
-//! nelle fasi successive della roadmap (§16).
+//! Stato attuale (Fase 3): percorsi, logging, SQLite con migrazioni, discovery e
+//! workspace, adapter in lettura (gix, GitHub), Operation Engine con journal, tassonomia
+//! degli errori, log dei job e runner dei processi. Docker e AI arrivano nelle Fasi 4–5.
+
+// `errors::OpError` porta con sé la diagnosi completa (comando, exit code, file, dettagli)
+// e viaggia solo sui percorsi d'errore: inscatolarlo ovunque non porterebbe vantaggi.
+#![allow(clippy::result_large_err)]
 
 pub mod adapters;
 pub mod discovery;
 pub mod engine;
 pub mod errors;
 pub mod logging;
+pub mod logs;
 pub mod model;
 pub mod paths;
 pub mod process;

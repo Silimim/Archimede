@@ -1,0 +1,264 @@
+//! Azioni degli step (salvate nel journal) e record di job e step.
+//!
+//! Un job è un DAG di step: ogni step dichiara gli step da cui dipende (es. nel rollback
+//! "ripristina lo stash" dipende da "torna al branch di partenza"; nella Fase 4 "push"
+//! dipenderà da "build"). Le nuove operazioni (Docker, AI) aggiungono varianti a
+//! [`StepAction`] e un esecutore, senza toccare lo scheduler.
+
+use serde::{Deserialize, Serialize};
+
+use super::model::{
+    ExecutionPolicy, Followups, JobStatus, JobSummary, Operation, OperationKind, Resource,
+    ServiceRef, StepCounts, StepData, StepStatus, StepSummary,
+};
+use crate::errors::OpError;
+
+/// Come passare a un branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SwitchMode {
+    /// Il branch esiste in locale.
+    Local,
+    /// Il branch esiste solo sul remote: si crea il branch locale che lo traccia.
+    Track {
+        /// Remote.
+        remote: String,
+    },
+    /// Il branch non esiste: lo si crea da `start_point` (branch di default).
+    Create {
+        /// Punto di partenza.
+        start_point: String,
+    },
+    /// HEAD staccato su un commit (rollback di un servizio che partiva così).
+    Detach {
+        /// Commit.
+        commit: String,
+    },
+}
+
+/// Cosa fa uno step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StepAction {
+    /// `git fetch`.
+    GitFetch,
+    /// `git pull --no-rebase --ff-only`.
+    GitPull,
+    /// Cambio branch, con stash automatico facoltativo.
+    GitSwitch {
+        /// Branch (o descrizione del commit per `Detach`).
+        branch: String,
+        /// Modalità.
+        mode: SwitchMode,
+        /// Messaggio dello stash automatico da creare se ci sono modifiche.
+        stash: Option<String>,
+    },
+    /// Ripristino (`pop`) di uno stash automatico.
+    GitRestoreStash {
+        /// Messaggio dello stash.
+        message: String,
+    },
+}
+
+impl StepAction {
+    /// Risorsa usata.
+    pub fn resource(&self) -> Resource {
+        Resource::Git
+    }
+
+    /// Tipo di errore aperto prodotto da un fallimento (§8.7).
+    pub fn slot(&self) -> &'static str {
+        match self {
+            Self::GitFetch => "git_fetch",
+            Self::GitPull => "git_pull",
+            Self::GitSwitch { .. } => "git_branch",
+            Self::GitRestoreStash { .. } => "git_stash",
+        }
+    }
+
+    /// Errori aperti chiusi da un successo: un pull riuscito chiude anche un fetch
+    /// fallito (il pull fa anche il fetch).
+    pub fn clears(&self) -> &'static [&'static str] {
+        match self {
+            Self::GitFetch => &["git_fetch"],
+            Self::GitPull => &["git_fetch", "git_pull"],
+            Self::GitSwitch { .. } => &["git_branch"],
+            Self::GitRestoreStash { .. } => &["git_stash"],
+        }
+    }
+}
+
+/// Uno step nel journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepRecord {
+    /// Id (unico nel job: `s1`, `s2`…).
+    pub id: String,
+    /// Ordine.
+    pub seq: u32,
+    /// Servizio.
+    pub service: ServiceRef,
+    /// Descrizione.
+    pub label: String,
+    /// Azione.
+    pub action: StepAction,
+    /// Dipendenze.
+    pub depends_on: Vec<String>,
+    /// Stato.
+    pub status: StepStatus,
+    /// Tentativi.
+    pub attempts: u32,
+    /// Nota.
+    pub note: Option<String>,
+    /// Errore.
+    pub error: Option<OpError>,
+    /// Dati registrati.
+    pub data: StepData,
+    /// Inizio (ms).
+    pub started_at: Option<i64>,
+    /// Fine (ms).
+    pub finished_at: Option<i64>,
+}
+
+/// Un job nel journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobRecord {
+    /// Id.
+    pub id: String,
+    /// Titolo.
+    pub title: String,
+    /// Nodo di partenza.
+    pub node_id: Option<String>,
+    /// Operazione.
+    pub operation: Operation,
+    /// Politica.
+    pub policy: ExecutionPolicy,
+    /// Stato.
+    pub status: JobStatus,
+    /// Job di origine.
+    pub parent_id: Option<String>,
+    /// Job collegati.
+    pub followups: Followups,
+    /// Creazione (ms).
+    pub created_at: i64,
+    /// Inizio (ms).
+    pub started_at: Option<i64>,
+    /// Fine (ms).
+    pub finished_at: Option<i64>,
+    /// Log eliminati dalla retention.
+    pub logs_purged: bool,
+    /// Step in ordine.
+    pub steps: Vec<StepRecord>,
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn ms(v: i64) -> f64 {
+    v as f64
+}
+
+impl JobRecord {
+    /// Tipo dell'operazione.
+    pub fn kind(&self) -> OperationKind {
+        self.operation.kind()
+    }
+
+    /// Step per id.
+    pub fn step(&self, id: &str) -> Option<&StepRecord> {
+        self.steps.iter().find(|s| s.id == id)
+    }
+
+    /// Step per id (modificabile).
+    pub fn step_mut(&mut self, id: &str) -> Option<&mut StepRecord> {
+        self.steps.iter_mut().find(|s| s.id == id)
+    }
+
+    /// Conteggi per stato.
+    pub fn counts(&self) -> StepCounts {
+        let mut counts = StepCounts::default();
+        for step in &self.steps {
+            counts.add(step.status);
+        }
+        counts
+    }
+
+    /// Stash automatici creati e non ancora ripristinati.
+    pub fn pending_stashes(&self) -> Vec<(&StepRecord, &str)> {
+        self.steps
+            .iter()
+            .filter(|s| !s.data.stash_restored)
+            .filter_map(|s| s.data.stash.as_deref().map(|m| (s, m)))
+            .collect()
+    }
+
+    /// Servizi da riportare indietro con un rollback.
+    pub fn rollback_candidates(&self) -> Vec<&StepRecord> {
+        if self.kind() != OperationKind::SwitchBranch {
+            return Vec::new();
+        }
+        self.steps
+            .iter()
+            .filter(|s| {
+                (s.data.switched && (s.data.start_branch.is_some() || s.data.start_head.is_some()))
+                    || (s.data.stash.is_some() && !s.data.stash_restored)
+            })
+            .collect()
+    }
+
+    /// Vista per la UI.
+    pub fn summary(&self) -> JobSummary {
+        let counts = self.counts();
+        let terminal = self.status.is_terminal();
+        let pending_stashes = u32::try_from(self.pending_stashes().len()).unwrap_or(u32::MAX);
+        JobSummary {
+            id: self.id.clone(),
+            kind: self.kind(),
+            title: self.title.clone(),
+            node_id: self.node_id.clone(),
+            status: self.status,
+            policy: self.policy,
+            parent_id: self.parent_id.clone(),
+            created_at: ms(self.created_at),
+            started_at: self.started_at.map(ms),
+            finished_at: self.finished_at.map(ms),
+            counts,
+            steps: self
+                .steps
+                .iter()
+                .map(|s| StepSummary {
+                    id: s.id.clone(),
+                    service: s.service.clone(),
+                    label: s.label.clone(),
+                    resource: s.action.resource(),
+                    depends_on: s.depends_on.clone(),
+                    status: s.status,
+                    attempts: s.attempts,
+                    note: s.note.clone(),
+                    error: s.error.clone(),
+                    data: s.data.clone(),
+                    started_at: s.started_at.map(ms),
+                    finished_at: s.finished_at.map(ms),
+                })
+                .collect(),
+            followups: self.followups.clone(),
+            can_retry_failed: terminal && counts.failed > 0,
+            can_resume: terminal
+                && (counts.interrupted + counts.cancelled > 0)
+                && self
+                    .steps
+                    .iter()
+                    .any(|s| matches!(s.status, StepStatus::Interrupted | StepStatus::Cancelled)),
+            can_rollback: terminal
+                && self.followups.rollback.is_none()
+                && !self.rollback_candidates().is_empty(),
+            pending_stashes,
+            logs_purged: self.logs_purged,
+        }
+    }
+}

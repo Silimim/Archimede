@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-step-log"
+description = "Enables the read_step_log command without any pre-configured scope."
+commands.allow = ["read_step_log"]
+
+[[permission]]
+identifier = "deny-read-step-log"
+description = "Denies the read_step_log command without any pre-configured scope."
+commands.deny = ["read_step_log"]

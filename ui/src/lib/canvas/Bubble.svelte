@@ -31,7 +31,10 @@
   const state = $derived(health.state);
   const counts = $derived(health.counts);
   const badge = $derived.by(() => {
-    if (counts.error > 0) return { state: 'error' as const, count: counts.error };
+    // Il badge conta gli errori aperti (§8.7); senza, i servizi in errore.
+    if (counts.error > 0 || health.openErrors > 0) {
+      return { state: 'error' as const, count: health.openErrors || counts.error };
+    }
     if (counts.analyzing > 0) return { state: 'analyzing' as const, count: undefined };
     if (counts.running > 0) return { state: 'running' as const, count: undefined };
     if (counts.warning > 0 || state === 'warning') {

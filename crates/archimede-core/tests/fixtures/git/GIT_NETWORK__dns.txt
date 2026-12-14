@@ -1,0 +1,4 @@
+# op: fetch
+# exit: 128
+# git: git version 2.51.2.windows.1
+fatal: unable to access 'http://host-inesistente.invalid/repo.git/': Could not resolve host: host-inesistente.invalid

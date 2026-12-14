@@ -5,7 +5,14 @@ import { t } from '../i18n';
 import type { ToolHealth } from '../stores/tools.svelte';
 import type { ToolId } from '../bindings';
 import type { Tree } from '../workspace';
-import { actionsFor, descendantServices, IMMEDIATE, type ActionId } from './catalog';
+import {
+  actionsFor,
+  descendantServices,
+  GIT_DIALOG,
+  IMMEDIATE,
+  type ActionContext,
+  type ActionId,
+} from './catalog';
 
 const tree = demoTree();
 
@@ -15,10 +22,16 @@ function ref(id: string, from: Tree = tree): NodeRef {
   return r;
 }
 
-function menu(id: string, tools: Partial<Record<ToolId, ToolHealth>> = {}, from: Tree = tree) {
+function menu(
+  id: string,
+  tools: Partial<Record<ToolId, ToolHealth>> = {},
+  from: Tree = tree,
+  jobs?: ActionContext['jobs'],
+) {
   const entries = actionsFor(ref(id, from), {
     tree: from,
     tool: (tool) => tools[tool] ?? 'ok',
+    ...(jobs ? { jobs } : {}),
   });
   return new Map(entries.map((e) => [e.id, e]));
 }
@@ -38,13 +51,35 @@ describe('menu contestuale (§6.2)', () => {
     expect(service.has('openGithub')).toBe(true);
   });
 
-  it('le azioni delle fasi successive sono disabilitate con un motivo', () => {
+  it('Docker e AI restano disabilitati con un motivo, git è attivo', () => {
     const service = menu('demo:/shop/api');
-    for (const id of ['pull', 'switchBranch', 'dockerBuild', 'showLog'] as ActionId[]) {
+    for (const id of ['dockerBuild', 'dockerPush', 'dockerBuildPush', 'analyze'] as ActionId[]) {
       const entry = service.get(id);
-      expect(entry?.enabled).toBe(false);
+      expect(entry?.enabled, id).toBe(false);
       expect(entry?.reason).toBeTruthy();
     }
+    for (const id of ['pull', 'switchBranch'] as ActionId[]) {
+      expect(service.get(id)?.enabled, id).toBe(true);
+      expect(GIT_DIALOG.has(id)).toBe(true);
+    }
+  });
+
+  it('log e "riprova i falliti" dipendono dai job dei servizi', () => {
+    expect(menu('demo:/shop/api').get('showLog')?.reason).toBe(t('reason.noJobs'));
+    expect(menu('demo:/shop').get('retryFailed')?.reason).toBe(t('reason.noFailedJobs'));
+    const seen: string[][] = [];
+    const jobs: ActionContext['jobs'] = {
+      retryable: (ids) => {
+        seen.push([...ids]);
+        return ids.has('demo:/shop/api');
+      },
+      any: (ids) => ids.size > 0,
+    };
+    expect(menu('demo:/shop', {}, tree, jobs).get('retryFailed')?.enabled).toBe(true);
+    expect(seen[0]).toContain('demo:/shop/web');
+    expect(menu('demo:/blog', {}, tree, jobs).get('retryFailed')?.enabled).toBe(false);
+    expect(menu('demo:/shop/api', {}, tree, jobs).get('showLog')?.enabled).toBe(true);
+    expect(IMMEDIATE.has('showLog') && IMMEDIATE.has('retryFailed')).toBe(true);
   });
 
   it('le azioni già possibili con la Fase 1 sono attive', () => {

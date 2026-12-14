@@ -1,0 +1,626 @@
+//! Tipi dell'Operation Engine: richieste, piani (preflight), job, step e stato esposto
+//! alla UI.
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::errors::OpError;
+
+/// Stato di un job (§8.1: ogni job termina con un esito esplicito).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStatus {
+    /// In esecuzione (alcuni step possono essere in coda).
+    Running,
+    /// Tutti gli step riusciti (o saltati per politica).
+    Succeeded,
+    /// Nessuno step riuscito.
+    Failed,
+    /// Alcuni step riusciti, altri falliti.
+    PartiallyFailed,
+    /// Annullato dall'utente.
+    Cancelled,
+    /// L'app si è chiusa (o è andata in crash) mentre il job era in corso.
+    Interrupted,
+}
+
+impl JobStatus {
+    /// Il job è concluso.
+    pub const fn is_terminal(self) -> bool {
+        !matches!(self, Self::Running)
+    }
+}
+
+/// Stato di uno step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    /// In attesa delle dipendenze.
+    Pending,
+    /// In coda per una risorsa (semaforo o repository occupato).
+    Queued,
+    /// In esecuzione.
+    Running,
+    /// In attesa del prossimo tentativo (errore transitorio).
+    Retrying,
+    /// Riuscito.
+    Succeeded,
+    /// Fallito.
+    Failed,
+    /// Saltato (politica, dipendenza fallita, niente da fare).
+    Skipped,
+    /// Annullato (dall'utente o da "fail fast").
+    Cancelled,
+    /// Interrotto dalla chiusura dell'app.
+    Interrupted,
+}
+
+impl StepStatus {
+    /// Lo step è concluso.
+    pub const fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::Succeeded | Self::Failed | Self::Skipped | Self::Cancelled | Self::Interrupted
+        )
+    }
+
+    /// Lo step sta occupando o aspettando una risorsa.
+    pub const fn is_active(self) -> bool {
+        matches!(self, Self::Queued | Self::Running | Self::Retrying)
+    }
+}
+
+/// Politica di esecuzione multi-servizio (§7.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionPolicy {
+    /// Esegue tutto e raccoglie tutti i fallimenti.
+    ContinueOnError,
+    /// Al primo errore annulla gli step non ancora partiti.
+    FailFast,
+    /// Preflight rigoroso (un solo problema blocca tutto), fail fast e rollback offerto
+    /// (o automatico, se richiesto) se qualcosa fallisce.
+    AllOrNothing,
+}
+
+/// Risorsa limitata da un semaforo (§11.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Resource {
+    /// Comandi git.
+    Git,
+    /// Build Docker (Fase 4).
+    DockerBuild,
+    /// Push Docker (Fase 4).
+    DockerPush,
+    /// Analisi AI (Fase 5).
+    Ai,
+}
+
+/// Cosa fare con un servizio con modifiche non committate (§7.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum DirtyPolicy {
+    /// Il servizio blocca l'operazione (`GIT_DIRTY_WORKTREE`).
+    #[default]
+    Block,
+    /// Stash automatico `archimede:auto:<jobId>`, ripristinabile.
+    Stash,
+    /// Il servizio viene saltato.
+    Skip,
+    /// Si procede: git rifiuta da solo se le modifiche sarebbero sovrascritte.
+    Proceed,
+}
+
+/// Cosa fare dove il branch richiesto non esiste (§7.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MissingBranchPolicy {
+    /// Il servizio viene saltato.
+    #[default]
+    Skip,
+    /// Il branch viene creato dal branch di default del repository.
+    CreateFromDefault,
+    /// L'intera operazione viene annullata prima di toccare qualcosa.
+    Abort,
+}
+
+/// Tipo di operazione (per titoli, icone e regole della UI).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationKind {
+    /// `git fetch`.
+    Fetch,
+    /// `git pull --ff-only`.
+    Pull,
+    /// Cambio branch.
+    SwitchBranch,
+    /// Ritorno ai branch di partenza di un cambio branch.
+    Rollback,
+    /// Ripristino degli stash automatici.
+    RestoreStashes,
+}
+
+/// Servizio su cui opera uno step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceRef {
+    /// Id del servizio (path normalizzato).
+    pub id: String,
+    /// Nome mostrato.
+    pub name: String,
+    /// Percorso del repository.
+    pub path: String,
+    /// Nome del progetto.
+    pub project: String,
+}
+
+/// Un nodo risolto nei servizi discendenti.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedNode {
+    /// Nome del nodo (per i titoli).
+    pub label: String,
+    /// Servizi discendenti.
+    pub services: Vec<ServiceRef>,
+}
+
+/// Risolve un nodo dell'albero nei suoi servizi (implementato dal workspace).
+pub trait ServiceResolver: Send + Sync {
+    /// Servizi discendenti del nodo.
+    ///
+    /// # Errors
+    ///
+    /// `NODE_NOT_FOUND` se il nodo non esiste.
+    fn resolve(&self, node_id: &str) -> crate::Result<ResolvedNode>;
+}
+
+/// Ritorno di un servizio al suo stato di partenza.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RollbackTarget {
+    /// Servizio.
+    pub service_id: String,
+    /// Branch di partenza (assente se si partiva da un HEAD staccato).
+    pub branch: Option<String>,
+    /// Commit di partenza (per un HEAD staccato).
+    pub head: Option<String>,
+    /// Si deve tornare indietro (il cambio è avvenuto).
+    pub switch_back: bool,
+    /// Stash automatico da ripristinare.
+    pub stash: Option<String>,
+}
+
+/// Operazione con i parametri risolti (salvata nel journal: "riprova" e "riprendi" la
+/// ripianificano sugli stessi servizi).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Operation {
+    /// `git fetch`.
+    Fetch,
+    /// `git pull --ff-only`.
+    Pull {
+        /// Politica per le modifiche non committate.
+        dirty: DirtyPolicy,
+    },
+    /// Cambio branch.
+    SwitchBranch {
+        /// Branch di destinazione.
+        branch: String,
+        /// Politica per il branch mancante.
+        missing: MissingBranchPolicy,
+        /// Politica per le modifiche non committate.
+        dirty: DirtyPolicy,
+        /// Rollback automatico se qualcosa fallisce.
+        auto_rollback: bool,
+    },
+    /// Ritorno ai branch di partenza.
+    Rollback {
+        /// Job di cambio branch da annullare.
+        source_job: String,
+        /// Cosa ripristinare per servizio.
+        targets: Vec<RollbackTarget>,
+    },
+    /// Ripristino degli stash automatici.
+    RestoreStashes {
+        /// Job che ha creato gli stash.
+        source_job: String,
+        /// `(servizio, messaggio dello stash)`.
+        targets: Vec<RollbackTarget>,
+    },
+}
+
+impl Operation {
+    /// Tipo dell'operazione.
+    pub fn kind(&self) -> OperationKind {
+        match self {
+            Self::Fetch => OperationKind::Fetch,
+            Self::Pull { .. } => OperationKind::Pull,
+            Self::SwitchBranch { .. } => OperationKind::SwitchBranch,
+            Self::Rollback { .. } => OperationKind::Rollback,
+            Self::RestoreStashes { .. } => OperationKind::RestoreStashes,
+        }
+    }
+
+    /// Politica predefinita (§7.5).
+    pub fn default_policy(&self) -> ExecutionPolicy {
+        match self {
+            Self::SwitchBranch { .. } => ExecutionPolicy::AllOrNothing,
+            _ => ExecutionPolicy::ContinueOnError,
+        }
+    }
+}
+
+/// Richiesta della UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum JobRequest {
+    /// Fetch di tutti i servizi del nodo.
+    Fetch {
+        /// Nodo (gruppo, progetto o servizio).
+        node_id: String,
+        /// Politica (default: continua sugli errori).
+        policy: Option<ExecutionPolicy>,
+    },
+    /// Pull fast-forward di tutti i servizi del nodo.
+    Pull {
+        /// Nodo.
+        node_id: String,
+        /// Modifiche non committate.
+        dirty: DirtyPolicy,
+        /// Politica (default: continua sugli errori).
+        policy: Option<ExecutionPolicy>,
+    },
+    /// Cambio branch.
+    SwitchBranch {
+        /// Nodo.
+        node_id: String,
+        /// Branch di destinazione.
+        branch: String,
+        /// Branch mancante.
+        missing: MissingBranchPolicy,
+        /// Modifiche non committate.
+        dirty: DirtyPolicy,
+        /// Rollback automatico se qualcosa fallisce.
+        auto_rollback: bool,
+        /// Politica (default: tutto o niente).
+        policy: Option<ExecutionPolicy>,
+    },
+    /// Riprova solo gli step falliti di un job.
+    RetryFailed {
+        /// Job di origine.
+        job_id: String,
+    },
+    /// Riprende gli step non completati di un job interrotto o annullato.
+    Resume {
+        /// Job di origine.
+        job_id: String,
+    },
+    /// Riporta i servizi al branch di partenza e ripristina gli stash.
+    Rollback {
+        /// Job di cambio branch.
+        job_id: String,
+    },
+    /// Ripristina soltanto gli stash automatici.
+    RestoreStashes {
+        /// Job che li ha creati.
+        job_id: String,
+    },
+}
+
+/// Esito di un controllo preliminare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    /// Superato.
+    Pass,
+    /// Non bloccante (gestito da una politica).
+    Warn,
+    /// Bloccante.
+    Fail,
+}
+
+/// Un controllo preliminare su un servizio (§8.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PreflightCheck {
+    /// Identificativo stabile (`git`, `repo`, `operation`, `lock`, `worktree`, `branch`,
+    /// `upstream`, `remote`).
+    pub id: String,
+    /// Esito.
+    pub status: CheckStatus,
+    /// Descrizione leggibile.
+    pub message: String,
+}
+
+/// Esito pianificato per un servizio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PlannedOutcome {
+    /// Verrà eseguito.
+    Run {
+        /// Cosa verrà fatto.
+        description: String,
+    },
+    /// Già a posto: niente da fare.
+    Noop {
+        /// Perché.
+        reason: String,
+    },
+    /// Saltato per politica.
+    Skip {
+        /// Perché.
+        reason: String,
+    },
+    /// Bloccato da un controllo preliminare.
+    Fail {
+        /// Errore.
+        error: OpError,
+    },
+}
+
+/// Piano per un servizio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ServicePlan {
+    /// Servizio.
+    pub service: ServiceRef,
+    /// Branch corrente.
+    pub current_branch: Option<String>,
+    /// Modifiche non committate.
+    pub dirty: Option<bool>,
+    /// Verrà creato uno stash automatico.
+    pub will_stash: bool,
+    /// Controlli eseguiti.
+    pub checks: Vec<PreflightCheck>,
+    /// Esito previsto.
+    pub outcome: PlannedOutcome,
+}
+
+/// Anteprima di un job con l'esito dei controlli preliminari (§6.2, §7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JobPlan {
+    /// Tipo.
+    pub kind: OperationKind,
+    /// Titolo del job.
+    pub title: String,
+    /// Politica di esecuzione.
+    pub policy: ExecutionPolicy,
+    /// Piano per servizio.
+    pub services: Vec<ServicePlan>,
+    /// Servizi che verranno eseguiti.
+    pub runnable: u32,
+    /// Il job non può partire: il motivo (es. preflight fallito con "tutto o niente").
+    pub blocked: Option<String>,
+}
+
+/// Dati registrati da uno step durante l'esecuzione (servono a rollback e ripristino).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StepData {
+    /// Branch prima dello step.
+    pub start_branch: Option<String>,
+    /// HEAD prima dello step.
+    pub start_head: Option<String>,
+    /// Il cambio di branch è avvenuto.
+    pub switched: bool,
+    /// Messaggio dello stash automatico creato (ancora da ripristinare).
+    pub stash: Option<String>,
+    /// Lo stash è già stato ripristinato.
+    pub stash_restored: bool,
+}
+
+/// Uno step come lo vede la UI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StepSummary {
+    /// Id dello step (unico nel job).
+    pub id: String,
+    /// Servizio.
+    pub service: ServiceRef,
+    /// Descrizione.
+    pub label: String,
+    /// Risorsa.
+    pub resource: Resource,
+    /// Step da cui dipende.
+    pub depends_on: Vec<String>,
+    /// Stato.
+    pub status: StepStatus,
+    /// Tentativi eseguiti.
+    pub attempts: u32,
+    /// Nota sull'esito (es. "già aggiornato", "riuscito al 2° tentativo").
+    pub note: Option<String>,
+    /// Errore, se fallito.
+    pub error: Option<OpError>,
+    /// Dati registrati.
+    pub data: StepData,
+    /// Inizio (ms dall'epoca).
+    pub started_at: Option<f64>,
+    /// Fine (ms dall'epoca).
+    pub finished_at: Option<f64>,
+}
+
+/// Numero di step per stato.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StepCounts {
+    /// In attesa.
+    pub pending: u32,
+    /// In coda.
+    pub queued: u32,
+    /// In esecuzione.
+    pub running: u32,
+    /// In attesa di un nuovo tentativo.
+    pub retrying: u32,
+    /// Riusciti.
+    pub succeeded: u32,
+    /// Falliti.
+    pub failed: u32,
+    /// Saltati.
+    pub skipped: u32,
+    /// Annullati.
+    pub cancelled: u32,
+    /// Interrotti.
+    pub interrupted: u32,
+}
+
+impl StepCounts {
+    /// Aggiunge uno step.
+    pub fn add(&mut self, status: StepStatus) {
+        let slot = match status {
+            StepStatus::Pending => &mut self.pending,
+            StepStatus::Queued => &mut self.queued,
+            StepStatus::Running => &mut self.running,
+            StepStatus::Retrying => &mut self.retrying,
+            StepStatus::Succeeded => &mut self.succeeded,
+            StepStatus::Failed => &mut self.failed,
+            StepStatus::Skipped => &mut self.skipped,
+            StepStatus::Cancelled => &mut self.cancelled,
+            StepStatus::Interrupted => &mut self.interrupted,
+        };
+        *slot += 1;
+    }
+
+    /// Step conclusi.
+    pub fn done(&self) -> u32 {
+        self.succeeded + self.failed + self.skipped + self.cancelled + self.interrupted
+    }
+
+    /// Step totali.
+    pub fn total(&self) -> u32 {
+        self.done() + self.pending + self.queued + self.running + self.retrying
+    }
+}
+
+/// Job successivi collegati (rollback, ripristino stash).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Followups {
+    /// Job di rollback avviato da questo job.
+    pub rollback: Option<String>,
+    /// Job di ripristino degli stash avviato da questo job.
+    pub restore_stashes: Option<String>,
+}
+
+/// Un job come lo vede la UI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JobSummary {
+    /// Id.
+    pub id: String,
+    /// Tipo.
+    pub kind: OperationKind,
+    /// Titolo.
+    pub title: String,
+    /// Nodo da cui è partito.
+    pub node_id: Option<String>,
+    /// Stato.
+    pub status: JobStatus,
+    /// Politica.
+    pub policy: ExecutionPolicy,
+    /// Job di origine (riprova, riprendi, rollback).
+    pub parent_id: Option<String>,
+    /// Creazione (ms dall'epoca).
+    pub created_at: f64,
+    /// Inizio.
+    pub started_at: Option<f64>,
+    /// Fine.
+    pub finished_at: Option<f64>,
+    /// Step per stato.
+    pub counts: StepCounts,
+    /// Step.
+    pub steps: Vec<StepSummary>,
+    /// Job collegati.
+    pub followups: Followups,
+    /// Ci sono step falliti da riprovare.
+    pub can_retry_failed: bool,
+    /// Ci sono step non completati da riprendere.
+    pub can_resume: bool,
+    /// È possibile tornare ai branch di partenza.
+    pub can_rollback: bool,
+    /// Stash automatici ancora da ripristinare.
+    pub pending_stashes: u32,
+    /// I log sono stati eliminati dalla retention.
+    pub logs_purged: bool,
+}
+
+/// Un errore aperto su un servizio (§8.7).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenError {
+    /// Servizio.
+    pub service_id: String,
+    /// Tipo di operazione (`git_fetch`, `git_pull`, `git_branch`, `git_stash`).
+    pub slot: String,
+    /// Job.
+    pub job_id: String,
+    /// Step.
+    pub step_id: String,
+    /// Codice.
+    pub code: String,
+    /// Messaggio.
+    pub message: String,
+    /// Quando (ms dall'epoca).
+    pub created_at: f64,
+}
+
+/// Stato delle operazioni sovrapposto alla salute dei servizi.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OpsOverlay {
+    /// Servizi con step in corso o in coda.
+    pub running: std::collections::BTreeSet<String>,
+    /// Errori aperti per servizio.
+    pub errors: std::collections::BTreeMap<String, Vec<OpenError>>,
+}
+
+/// Disponibilità di un branch nei servizi (dialog di cambio branch, §7.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchAvailability {
+    /// Nome del branch.
+    pub name: String,
+    /// Servizi in cui esiste in locale.
+    pub local: Vec<String>,
+    /// Servizi in cui esiste solo su un remote.
+    pub remote_only: Vec<String>,
+    /// Servizi in cui è il branch corrente.
+    pub current: Vec<String>,
+}
+
+/// Branch di un servizio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceBranches {
+    /// Servizio.
+    pub service: ServiceRef,
+    /// Branch corrente.
+    pub current: Option<String>,
+    /// Branch di default (`origin/HEAD`, `main`, `master`).
+    pub default_branch: Option<String>,
+    /// Errore di lettura del repository.
+    pub error: Option<String>,
+}
+
+/// Unione dei branch dei servizi di un nodo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchUnion {
+    /// Nome del nodo.
+    pub label: String,
+    /// Servizi.
+    pub services: Vec<ServiceBranches>,
+    /// Branch, dal più diffuso.
+    pub branches: Vec<BranchAvailability>,
+}

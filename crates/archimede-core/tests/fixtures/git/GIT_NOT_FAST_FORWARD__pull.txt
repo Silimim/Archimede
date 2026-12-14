@@ -1,0 +1,15 @@
+# op: pull
+# exit: 128
+# git: git version 2.51.2.windows.1
+From /tmp/fixture/base
+   4d1f900..3fe0850  main       -> origin/main
+hint: Diverging branches can't be fast-forwarded, you need to either:
+hint:
+hint: 	git merge --no-ff
+hint:
+hint: or:
+hint:
+hint: 	git rebase
+hint:
+hint: Disable this message with "git config set advice.diverging false"
+fatal: Not possible to fast-forward, aborting.

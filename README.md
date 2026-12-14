@@ -5,8 +5,10 @@ li tratta come **sistemi a microservizi** e ti permette di agire su di essi per 
 gruppo, progetto, servizio — con la gestione degli errori al centro e l'analisi dei fallimenti
 affidata ad Antigravity CLI in modalità headless.
 
-> Stato: **Fase 0 — Fondamenta**. L'app si avvia e mostra le informazioni di base lette dal
-> core; le funzionalità arrivano con le fasi della [roadmap](docs/ARCHIMEDE.md#16-roadmap).
+> Stato: **Fase 3 — Operation Engine, errori e git**. Discovery dei progetti, canvas a bolle e
+> operazioni git (fetch, pull fast-forward, cambio branch multi-servizio con stash e rollback)
+> con log in diretta, errori classificati e report; Docker e Antigravity arrivano con le fasi
+> successive della [roadmap](docs/ARCHIMEDE.md#16-roadmap).
 
 ## Stack
 

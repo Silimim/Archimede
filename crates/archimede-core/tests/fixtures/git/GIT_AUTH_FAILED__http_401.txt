@@ -1,0 +1,4 @@
+# op: fetch
+# exit: 128
+# git: git version 2.51.2.windows.1
+fatal: could not read Username for 'http://127.0.0.1:48731': terminal prompts disabled

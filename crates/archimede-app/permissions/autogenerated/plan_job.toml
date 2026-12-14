@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plan-job"
+description = "Enables the plan_job command without any pre-configured scope."
+commands.allow = ["plan_job"]
+
+[[permission]]
+identifier = "deny-plan-job"
+description = "Denies the plan_job command without any pre-configured scope."
+commands.deny = ["plan_job"]

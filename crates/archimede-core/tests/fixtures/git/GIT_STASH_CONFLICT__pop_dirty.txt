@@ -1,0 +1,7 @@
+# op: stash_pop
+# exit: 1
+# git: git version 2.51.2.windows.1
+error: Your local changes to the following files would be overwritten by merge:
+	a.txt
+Please commit your changes or stash them before you merge.
+Aborting

@@ -19,6 +19,18 @@
     "allow-open-on-github",
     "allow-open-in-file-manager",
     "allow-detect-tools",
-    "allow-set-window-effect"
+    "allow-set-window-effect",
+    "allow-plan-job",
+    "allow-start-job",
+    "allow-cancel-job",
+    "allow-list-jobs",
+    "allow-get-job",
+    "allow-subscribe-job-log",
+    "allow-unsubscribe-job-log",
+    "allow-read-step-log",
+    "allow-get-error-report",
+    "allow-archive-errors",
+    "allow-list-branches",
+    "allow-open-job-folder"
   ]
 }

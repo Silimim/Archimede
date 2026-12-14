@@ -5,7 +5,7 @@
 <script lang="ts">
   import { Spring } from 'svelte/motion';
   import { settle } from '../glass/motion';
-  import { findNode, nodeKey, serviceKey } from '../canvas/scene';
+  import { coreId, findNode, nodeKey, serviceKey } from '../canvas/scene';
   import Button from '../glass/Button.svelte';
   import GlassPanel from '../glass/GlassPanel.svelte';
   import Icon from '../glass/Icon.svelte';
@@ -18,6 +18,8 @@
   import { workspace } from '../stores/workspace.svelte';
   import { formatScanTime, gitSummary, originLabel, reasonLabel } from '../workspace';
   import { runAction } from '../actions/run';
+  import { JOB_LABEL, jobHealth, jobsTouching } from '../jobs';
+  import { jobs } from '../stores/jobs.svelte';
 
   const ref = $derived(
     workspace.tree && nav.selectedId ? findNode(workspace.tree, nav.selectedId) : null,
@@ -38,6 +40,19 @@
     const id = nodeKey(ref);
     const rect = button.getBoundingClientRect();
     ui.menu = { nodeId: id, x: rect.left, y: rect.top - 8, returnFocus: button };
+  }
+
+  async function archive(nodeId: string): Promise<void> {
+    const r = await jobs.archiveErrors(nodeId);
+    if (r.ok) {
+      ui.notify(tn('toast.errorsArchived', r.data), 'success');
+    } else {
+      ui.notify(
+        t('toast.actionFailed', { action: t('inspector.archive') }),
+        'error',
+        r.error.message,
+      );
+    }
   }
 
   function short(hash: string | null): string {
@@ -122,6 +137,13 @@
                 <li><Icon name="info" size={14} />{reasonLabel(reason)}</li>
               {/each}
             </ul>
+          {/if}
+          {#if health.openErrors > 0}
+            <div class="error-actions">
+              <Button size="sm" variant="ghost" icon="check" onclick={() => archive(coreId(ref))}>
+                {tn('inspector.archiveErrors', health.openErrors)}
+              </Button>
+            </div>
           {/if}
         </section>
 
@@ -231,13 +253,59 @@
               </ul>
             {/if}
           </section>
+          {@const serviceJobs = jobsTouching(jobs.jobs, new Set([s.id])).slice(0, 4)}
+          {@const openErrors = s.health.reasons.filter((r) => r.kind === 'operationFailed')}
           <section>
             <h3><Icon name="log" size={14} /> {t('inspector.jobs')}</h3>
-            <p class="muted">{t('inspector.noJobs')}</p>
+            {#if serviceJobs.length === 0}
+              <p class="muted">{t('inspector.noJobs')}</p>
+            {:else}
+              <ul class="jobs">
+                {#each serviceJobs as job (job.id)}
+                  <li>
+                    <button type="button" class="job-link" onclick={() => jobs.showLog(job.id)}>
+                      <StateBadge
+                        state={jobHealth(job.status)}
+                        compact
+                        label={t(JOB_LABEL[job.status])}
+                      />
+                      <span>{job.title}</span>
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
           </section>
           <section>
             <h3><Icon name="error" size={14} /> {t('inspector.lastError')}</h3>
-            <p class="muted">{t('inspector.noError')}</p>
+            {#if openErrors.length === 0}
+              <p class="muted">{t('inspector.noError')}</p>
+            {:else}
+              {#each openErrors as e (e.kind === 'operationFailed' ? e.stepId + e.jobId : '')}
+                {#if e.kind === 'operationFailed'}
+                  <p class="open-error">
+                    <code>{e.code}</code>
+                    {e.message}
+                  </p>
+                  <div class="error-actions">
+                    <Button
+                      size="sm"
+                      icon="log"
+                      onclick={() => (jobs.report = { jobId: e.jobId, stepId: e.stepId })}
+                    >
+                      {t('dock.report')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onclick={() => jobs.showLog(e.jobId, e.stepId)}
+                    >
+                      {t('dock.log')}
+                    </Button>
+                  </div>
+                {/if}
+              {/each}
+            {/if}
             <Button size="sm" icon="sparkle" disabled aria-describedby="inspector-ai-reason">
               {t('inspector.analyze')}
             </Button>
@@ -439,6 +507,55 @@
 
   .strong {
     font-weight: var(--weight-semibold);
+  }
+
+  .jobs {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .job-link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 4px 6px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+    font-size: var(--text-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .job-link:hover {
+    background: var(--hover);
+  }
+
+  .job-link span:last-child {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .open-error {
+    margin: 0 0 4px;
+    font-size: var(--text-sm);
+  }
+
+  .open-error code {
+    color: var(--state-err);
+  }
+
+  .error-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 4px 0 8px;
   }
 
   .muted {

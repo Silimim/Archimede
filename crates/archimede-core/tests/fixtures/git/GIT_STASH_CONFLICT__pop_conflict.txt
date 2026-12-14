@@ -1,0 +1,14 @@
+# op: stash_pop
+# exit: 1
+# git: git version 2.51.2.windows.1
+# stream: stdout+stderr
+Auto-merging a.txt
+CONFLICT (content): Merge conflict in a.txt
+On branch main
+Unmerged paths:
+  (use "git restore --staged <file>..." to unstage)
+  (use "git add <file>..." to mark resolution)
+	both modified:   a.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")
+The stash entry is kept in case you need it again.

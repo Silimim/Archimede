@@ -12,7 +12,7 @@ use tauri::Manager;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
 pub use commands::{AppInfo, CommandError};
-pub use events::{NodeHealthChanged, TreeChanged};
+pub use events::{JobFinished, JobUpdated, NodeHealthChanged, TreeChanged};
 
 /// Percorso dei binding TypeScript generati, relativo al manifest di questo crate.
 pub const BINDINGS_PATH: &str =
@@ -43,8 +43,25 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::open_in_file_manager,
             commands::detect_tools,
             commands::set_window_effect,
+            commands::plan_job,
+            commands::start_job,
+            commands::cancel_job,
+            commands::list_jobs,
+            commands::get_job,
+            commands::subscribe_job_log,
+            commands::unsubscribe_job_log,
+            commands::read_step_log,
+            commands::get_error_report,
+            commands::archive_errors,
+            commands::list_branches,
+            commands::open_job_folder,
         ])
-        .events(collect_events![TreeChanged, NodeHealthChanged])
+        .events(collect_events![
+            TreeChanged,
+            NodeHealthChanged,
+            JobUpdated,
+            JobFinished
+        ])
 }
 
 /// Scrive i binding TypeScript in [`BINDINGS_PATH`] (solo se sono cambiati).
@@ -75,6 +92,7 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(core)
         .invoke_handler(builder.invoke_handler())
@@ -89,9 +107,16 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("errore durante l'avvio di Archimede");
 
-    app.run(move |_handle, event| {
+    app.run(move |handle, event| {
         if let tauri::RunEvent::Exit = event {
             tracing::info!("chiusura di Archimede");
+            // I job in corso vengono fermati; alla prossima apertura risultano interrotti
+            // e si possono riprendere.
+            if let state::CoreState::Ready(core) = handle.state::<state::CoreState>().inner()
+                && let Ok(engine) = &core.engine
+            {
+                engine.shutdown();
+            }
             // Il loop di eventi termina il processo senza eseguire i distruttori:
             // rilasciare qui la guardia svuota il buffer dei log su file.
             drop(log_guard.take());
@@ -136,6 +161,10 @@ mod tests {
             "detectTools",
             "setWindowEffect",
             "openInFileManager",
+            "startJob",
+            "subscribeJobLog",
+            "jobUpdated",
+            "jobFinished",
         ] {
             assert!(content.contains(name), "{name} manca nei binding");
         }

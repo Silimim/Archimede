@@ -3,6 +3,9 @@
 //! Principio "API per leggere lo stato, CLI per agire" (§3.1): qui si legge soltanto,
 //! senza processi esterni, senza rete (niente fetch) e senza scrivere nel repository.
 
+pub mod cli;
+pub mod inspect;
+
 use std::path::{Path, PathBuf};
 
 use gix::bstr::ByteSlice;
