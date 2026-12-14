@@ -51,6 +51,8 @@ pub struct AntigravityProvider {
     prefix_args: Vec<OsString>,
     /// Variabili d'ambiente aggiuntive.
     env: Vec<(OsString, OsString)>,
+    /// Margine prima di terminare il processo (test); assente: [`KILL_GRACE`].
+    kill_grace: Option<Duration>,
 }
 
 impl AntigravityProvider {
@@ -83,6 +85,13 @@ impl AntigravityProvider {
     #[must_use]
     pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.env.push((key.into(), value.into()));
+        self
+    }
+
+    /// Margine oltre `--print-timeout` prima di terminare il processo (test).
+    #[must_use]
+    pub fn kill_grace(mut self, grace: Duration) -> Self {
+        self.kill_grace = Some(grace);
         self
     }
 
@@ -180,7 +189,7 @@ impl AntigravityProvider {
             .spec(&program)
             .args(build_args(&req))
             .cwd(&req.cwd)
-            .timeout(req.timeout + KILL_GRACE);
+            .timeout(req.timeout + self.kill_grace.unwrap_or(KILL_GRACE));
         // Il prompt è lungo: nel log basta il comando senza il suo testo.
         run.log
             .line(Stream::Sys, &format!("$ {}", display_without_prompt(&spec)));
