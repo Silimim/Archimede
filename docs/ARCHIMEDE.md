@@ -861,6 +861,8 @@ valgono da soli ~250–300 MB privati (di cui il processo GPU 180–220 MB), ugu
 Alto e Prestazioni. Si riportano come riferimento ma non fanno parte del budget: il vecchio
 obiettivo "< 150 MB app + webview" non era raggiungibile con nessuna webview di sistema.
 
+Misure della 1.0 (Windows 11) e audit di accessibilità: [AUDIT.md](AUDIT.md).
+
 ### 12.3 Glass a livelli (tier)
 
 | Tier | Dove | Tecnica |
@@ -939,7 +941,7 @@ Da rifinire nella Fase 2 con una pagina "playground" del design system interna a
 | Parser errori | Fixture di **log reali** (`tests/fixtures/`) | Ogni codice errore ha almeno un log di esempio; un errore nuovo visto in uso = nuova fixture |
 | Integrazione (Rust) | Repo git temporanei creati nei test; Docker in CI Linux | Branch switch multi-repo con rollback, stash, build/push verso registry locale (`registry:2`) |
 | Unit (UI) | Vitest | Store, aggregazione stati, componenti logici |
-| E2E | WebDriver con `tauri-driver` (Windows e Linux) | Flussi principali: onboarding, menu contestuale, job, report |
+| E2E | WebdriverIO + `tauri-driver` sull'app di debug (`e2e/`; Windows con msedgedriver, Linux con WebKitWebDriver e xvfb) | Introduzione, menu contestuale (mouse e tastiera), job git reale, report dell'errore, pannello AI con l'agy finto |
 | Performance | Benchmark scansione (criterion), misure FPS manuali per tier | Budget §12.2 |
 | Lint/format | `clippy -D warnings`, `rustfmt`, ESLint, Prettier, `svelte-check` | Sempre in CI |
 
@@ -957,8 +959,10 @@ test su ogni PR; build dei bundle con artefatti scaricabili su `main` e a richie
 | Linux | AppImage, `.deb`, `.rpm` | Dipendenza WebKitGTK 4.1; test su Ubuntu LTS e Fedora |
 | macOS (Fase 8) | `.dmg` / `.app` | Firma e notarizzazione Apple |
 
-Aggiornamenti automatici con `tauri-plugin-updater` (manifest su GitHub Releases, firmati).
-Versionamento SemVer, changelog generato dai commit convenzionali.
+Aggiornamenti automatici con `tauri-plugin-updater` (manifest `latest.json` su GitHub Releases,
+pacchetti firmati; controllo su richiesta da Impostazioni → Informazioni). Versionamento SemVer,
+note di release generate dai commit (`scripts/changelog.mjs`: PR unite con i loro commit).
+Release in bozza a ogni tag `v*` con installazione e avvio verificati: vedi [RELEASE.md](RELEASE.md).
 
 ---
 
@@ -1073,8 +1077,8 @@ Da chiudere all'inizio della fase indicata:
 |---|-----------|------|----------|
 | D1 | Registry di default | 4 | **Decisa**: nessun default globale, impostato per progetto (UI o `archimede.toml`) |
 | D2 | Strategia di tag di default | 4 | **Decisa**: `<branch-normalizzato>-<sha7>` + `latest` opzionale (spento di default) |
-| D3 | Distribuzioni Linux di riferimento | 7 | Ubuntu 24.04 LTS e Fedora ultima |
-| D4 | Licenza e repository (pubblico/privato) | 0 | Da decidere |
+| D3 | Distribuzioni Linux di riferimento | 7 | **Decisa**: Ubuntu 24.04 LTS (`.deb`, AppImage) e l'ultima Fedora (`.rpm`); installazione e avvio verificati dal workflow di release ([RELEASE.md](RELEASE.md)) |
+| D4 | Licenza e repository (pubblico/privato) | 0 | **Decisa**: doppia licenza `MIT OR Apache-2.0`; repository pubblico per la 1.0 (serve anche all'updater: `latest.json` è letto senza autenticazione) |
 | D5 | Lingua dell'interfaccia | 2 | Italiano + inglese con i18n fin dall'inizio |
 | D6 | Analisi AI automatica a ogni errore | 5 | **Decisa**: disattivata di default (consumo di quota), attivabile nelle impostazioni; parte solo se agy è pronto, una sessione per job fallito |
 
