@@ -12,6 +12,8 @@ use archimede_core::adapters::docker::settings::KeyringStore;
 use archimede_core::adapters::docker::{self, DockerStatus};
 
 use archimede_core::adapters::ai::ProviderHealth;
+use archimede_core::adapters::github::auth::GithubAuthStatus;
+use archimede_core::adapters::github::model::GithubServiceStatus;
 use archimede_core::discovery::Workspace;
 use archimede_core::engine::Engine;
 use archimede_core::engine::ai_session::AiSession;
@@ -551,4 +553,105 @@ pub async fn accept_ai_fix(
     session_id: String,
 ) -> Result<AiSession, CommandError> {
     Ok(engine(&state)?.ai_accept(&session_id)?)
+}
+
+// --- GitHub (Fase 6) -----------------------------------------------------------------------
+
+/// Stato dell'autenticazione GitHub. Con `refresh` rilegge il token (`gh auth token`, poi
+/// keyring) e lo verifica.
+#[tauri::command]
+pub async fn github_auth_status(
+    state: State<'_, CoreState>,
+    refresh: bool,
+) -> Result<GithubAuthStatus, CommandError> {
+    let core = core(&state)?;
+    if refresh {
+        Ok(core.github.authenticate(core.engine.as_ref().ok()).await)
+    } else {
+        Ok(core.github.status())
+    }
+}
+
+/// Salva nel keyring il token GitHub inserito dall'utente (`None`: lo elimina), poi
+/// rifà l'autenticazione. Il token non torna mai alla UI.
+#[tauri::command]
+pub async fn set_github_token(
+    state: State<'_, CoreState>,
+    token: Option<String>,
+) -> Result<GithubAuthStatus, CommandError> {
+    let core = core(&state)?;
+    core.github
+        .set_token(token, core.engine.as_ref().ok())
+        .await
+        .map_err(|e| CommandError::new(&e.code, e.to_string()))
+}
+
+/// Servizi visibili nella UI e finestra attiva: solo allora si interroga GitHub (§10).
+#[tauri::command]
+pub async fn github_watch(
+    state: State<'_, CoreState>,
+    visible: Vec<String>,
+    active: bool,
+) -> Result<(), CommandError> {
+    core(&state)?
+        .github
+        .monitor
+        .set_watch(visible.into_iter().collect(), active);
+    Ok(())
+}
+
+/// Rilegge subito lo stato GitHub di un servizio.
+#[tauri::command]
+pub async fn github_refresh(
+    state: State<'_, CoreState>,
+    service_id: String,
+) -> Result<(), CommandError> {
+    core(&state)?.github.monitor.refresh(&service_id);
+    Ok(())
+}
+
+/// Ultimi stati GitHub noti dei servizi.
+#[tauri::command]
+pub async fn github_statuses(
+    state: State<'_, CoreState>,
+) -> Result<Vec<GithubServiceStatus>, CommandError> {
+    Ok(core(&state)?.github.monitor.statuses())
+}
+
+/// Apre nel browser un link di GitHub (run, job, pull request). Solo `https://github.com/`.
+#[tauri::command]
+pub async fn open_github_link(app: AppHandle, url: String) -> Result<(), CommandError> {
+    if !is_github_link(&url) {
+        return Err(CommandError::new("GH_NOT_FOUND", "link GitHub non valido"));
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| CommandError::new("PROCESS_SPAWN_FAILED", e.to_string()))
+}
+
+fn is_github_link(url: &str) -> bool {
+    url.len() < 2048
+        && url
+            .strip_prefix("https://github.com/")
+            .is_some_and(|rest| !rest.is_empty())
+        && !url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_github_links_are_opened() {
+        assert!(is_github_link(
+            "https://github.com/acme/shop/actions/runs/1"
+        ));
+        assert!(!is_github_link("https://github.com/"));
+        assert!(!is_github_link("https://github.com.evil.io/x"));
+        assert!(!is_github_link("http://github.com/acme"));
+        assert!(!is_github_link("file:///etc/passwd"));
+        assert!(!is_github_link("https://github.com/a b"));
+    }
 }

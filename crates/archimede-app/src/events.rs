@@ -1,5 +1,7 @@
 //! Eventi verso la UI (§11.3): la UI non fa polling, reagisce ai cambiamenti.
 
+use archimede_core::adapters::github::auth::GithubAuthStatus;
+use archimede_core::adapters::github::model::GithubServiceStatus;
 use archimede_core::engine::ai_session::AiSession;
 use archimede_core::engine::model::JobSummary;
 use archimede_core::model::{HealthChange, TreeChange};
@@ -30,3 +32,13 @@ pub struct JobFinished(pub JobSummary);
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 #[tauri_specta(event_name = "ai_session_changed")]
 pub struct AiSessionChanged(pub AiSession);
+
+/// Nuovo stato GitHub di un servizio (CI del branch, PR aperte, errore di lettura).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "github_status_changed")]
+pub struct GithubStatusChanged(pub GithubServiceStatus);
+
+/// È cambiato lo stato dell'autenticazione GitHub (avvio, token salvato o rimosso).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "github_auth_changed")]
+pub struct GithubAuthChanged(pub GithubAuthStatus);

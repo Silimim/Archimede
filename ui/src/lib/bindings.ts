@@ -111,11 +111,31 @@ export const commands = {
 	getAiDiff: (sessionId: string, options?: InvokeOptions) => typedError<string, CommandError>(__TAURI_INVOKE("get_ai_diff", { sessionId }, options)),
 	/** Accetta il fix di una sessione: il repository resta sul branch di fix. */
 	acceptAiFix: (sessionId: string, options?: InvokeOptions) => typedError<AiSession_Serialize, CommandError>(__TAURI_INVOKE("accept_ai_fix", { sessionId }, options)),
+	/**
+	 * Stato dell'autenticazione GitHub. Con `refresh` rilegge il token (`gh auth token`, poi
+	 * keyring) e lo verifica.
+	 */
+	githubAuthStatus: (refresh: boolean, options?: InvokeOptions) => typedError<GithubAuthStatus_Serialize, CommandError>(__TAURI_INVOKE("github_auth_status", { refresh }, options)),
+	/**
+	 * Salva nel keyring il token GitHub inserito dall'utente (`None`: lo elimina), poi
+	 * rifà l'autenticazione. Il token non torna mai alla UI.
+	 */
+	setGithubToken: (token: string | null, options?: InvokeOptions) => typedError<GithubAuthStatus_Serialize, CommandError>(__TAURI_INVOKE("set_github_token", { token }, options)),
+	/** Servizi visibili nella UI e finestra attiva: solo allora si interroga GitHub (§10). */
+	githubWatch: (visible: string[], active: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("github_watch", { visible, active }, options)),
+	/** Rilegge subito lo stato GitHub di un servizio. */
+	githubRefresh: (serviceId: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("github_refresh", { serviceId }, options)),
+	/** Ultimi stati GitHub noti dei servizi. */
+	githubStatuses: (options?: InvokeOptions) => typedError<GithubServiceStatus_Serialize[], CommandError>(__TAURI_INVOKE("github_statuses", undefined, options)),
+	/** Apre nel browser un link di GitHub (run, job, pull request). Solo `https://github.com/`. */
+	openGithubLink: (url: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("open_github_link", { url }, options)),
 };
 
 /** Events */
 export const events = {
 	aiSessionChanged: makeEvent<AiSessionChanged_Serialize, AiSessionChanged_Deserialize>("ai_session_changed"),
+	githubAuthChanged: makeEvent<GithubAuthChanged_Serialize, GithubAuthChanged_Deserialize>("github_auth_changed"),
+	githubStatusChanged: makeEvent<GithubStatusChanged_Serialize, GithubStatusChanged_Deserialize>("github_status_changed"),
 	jobFinished: makeEvent<JobFinished_Serialize, JobFinished_Deserialize>("job_finished"),
 	jobUpdated: makeEvent<JobUpdated_Serialize, JobUpdated_Deserialize>("job_updated"),
 	nodeHealthChanged: makeEvent<NodeHealthChanged_Serialize, NodeHealthChanged_Deserialize>("node_health_changed"),
@@ -548,6 +568,82 @@ export type CheckStatus =
 "warn" | 
 /**  Bloccante. */
 "fail";
+
+/**  L'ultimo run di un workflow sul branch. */
+export type CiRun = CiRun_Serialize | CiRun_Deserialize;
+
+/**  L'ultimo run di un workflow sul branch. */
+export type CiRun_Deserialize = {
+	/**  Id del run (testo: gli id superano 2^53 in futuro). */
+	id: string,
+	/**  Nome del workflow. */
+	workflow: string,
+	/**  File del workflow. */
+	path?: string | null,
+	/**  Numero del run. */
+	number: number,
+	/**  Tentativo. */
+	attempt: number,
+	/**  Stato. */
+	state: CiState,
+	/**  Evento. */
+	event: string,
+	/**  Commit. */
+	headSha: string,
+	/**  Titolo. */
+	title?: string | null,
+	/**  Pagina del run. */
+	url: string,
+	/**  Creazione (ISO 8601). */
+	createdAt: string,
+	/**  Ultimo aggiornamento (ISO 8601). */
+	updatedAt: string,
+};
+
+/**  L'ultimo run di un workflow sul branch. */
+export type CiRun_Serialize = {
+	/**  Id del run (testo: gli id superano 2^53 in futuro). */
+	id: string,
+	/**  Nome del workflow. */
+	workflow: string,
+	/**  File del workflow. */
+	path: string | null,
+	/**  Numero del run. */
+	number: number,
+	/**  Tentativo. */
+	attempt: number,
+	/**  Stato. */
+	state: CiState,
+	/**  Evento. */
+	event: string,
+	/**  Commit. */
+	headSha: string,
+	/**  Titolo. */
+	title: string | null,
+	/**  Pagina del run. */
+	url: string,
+	/**  Creazione (ISO 8601). */
+	createdAt: string,
+	/**  Ultimo aggiornamento (ISO 8601). */
+	updatedAt: string,
+};
+
+/**  Stato sintetico della CI di un branch (badge). */
+export type CiState = 
+/**  Nessun run per il branch. */
+"none" | 
+/**  In coda o in attesa. */
+"queued" | 
+/**  In esecuzione. */
+"running" | 
+/**  Tutti i workflow riusciti. */
+"success" | 
+/**  Almeno un workflow fallito. */
+"failure" | 
+/**  Ultimo run annullato. */
+"cancelled" | 
+/**  Saltato o neutro. */
+"neutral";
 
 /**  Errore restituito da un comando alla UI. */
 export type CommandError = {
@@ -1112,6 +1208,81 @@ export type GitStatus_Serialize = {
 	warnings: string[],
 };
 
+/**  È cambiato lo stato dell'autenticazione GitHub (avvio, token salvato o rimosso). */
+export type GithubAuthChanged = GithubAuthChanged_Serialize | GithubAuthChanged_Deserialize;
+
+/**  È cambiato lo stato dell'autenticazione GitHub (avvio, token salvato o rimosso). */
+export type GithubAuthChanged_Deserialize = GithubAuthStatus_Deserialize;
+
+/**  È cambiato lo stato dell'autenticazione GitHub (avvio, token salvato o rimosso). */
+export type GithubAuthChanged_Serialize = GithubAuthStatus_Serialize;
+
+/**  Stato dell'autenticazione per la UI. */
+export type GithubAuthStatus = GithubAuthStatus_Serialize | GithubAuthStatus_Deserialize;
+
+/**  Stato dell'autenticazione per la UI. */
+export type GithubAuthStatus_Deserialize = {
+	/**  C'è un token utilizzabile. */
+	authenticated: boolean,
+	/**  Origine del token in uso. */
+	source?: TokenSource | null,
+	/**  Utente GitHub del token. */
+	login?: string | null,
+	/**  La GitHub CLI è installata. */
+	ghFound: boolean,
+	/**  C'è un token salvato nel keyring. */
+	keyringToken: boolean,
+	/**  Problema (es. token rifiutato o keyring non disponibile). */
+	error?: OpError_Deserialize | null,
+	/**  Limite di richieste dopo l'ultima risposta. */
+	rate?: RateLimitInfo | null,
+	/**  Ultima verifica (ms dall'epoca). */
+	checkedAt?: number | null,
+};
+
+/**  Stato dell'autenticazione per la UI. */
+export type GithubAuthStatus_Serialize = {
+	/**  C'è un token utilizzabile. */
+	authenticated: boolean,
+	/**  Origine del token in uso. */
+	source: TokenSource | null,
+	/**  Utente GitHub del token. */
+	login: string | null,
+	/**  La GitHub CLI è installata. */
+	ghFound: boolean,
+	/**  C'è un token salvato nel keyring. */
+	keyringToken: boolean,
+	/**  Problema (es. token rifiutato o keyring non disponibile). */
+	error: OpError_Serialize | null,
+	/**  Limite di richieste dopo l'ultima risposta. */
+	rate: RateLimitInfo | null,
+	/**  Ultima verifica (ms dall'epoca). */
+	checkedAt: number | null,
+};
+
+/**  Problema nel leggere GitHub per un servizio. */
+export type GithubIssue = GithubIssue_Serialize | GithubIssue_Deserialize;
+
+/**  Problema nel leggere GitHub per un servizio. */
+export type GithubIssue_Deserialize = {
+	/**  Codice stabile (`GH_AUTH`, `GH_RATE_LIMIT`, …). */
+	code: string,
+	/**  Messaggio. */
+	message: string,
+	/**  Prossimo tentativo (ms dall'epoca), se programmato. */
+	retryAt?: number | null,
+};
+
+/**  Problema nel leggere GitHub per un servizio. */
+export type GithubIssue_Serialize = {
+	/**  Codice stabile (`GH_AUTH`, `GH_RATE_LIMIT`, …). */
+	code: string,
+	/**  Messaggio. */
+	message: string,
+	/**  Prossimo tentativo (ms dall'epoca), se programmato. */
+	retryAt: number | null,
+};
+
 /**  Repository GitHub con i link "apri su GitHub". */
 export type GithubRepo = GithubRepo_Serialize | GithubRepo_Deserialize;
 
@@ -1138,6 +1309,62 @@ export type GithubRepo_Serialize = {
 	/**  Pagina del branch corrente, se c'è un branch. */
 	branchUrl: string | null,
 };
+
+/**  Stato GitHub di un servizio per il suo branch corrente. */
+export type GithubServiceStatus = GithubServiceStatus_Serialize | GithubServiceStatus_Deserialize;
+
+/**  Stato GitHub di un servizio per il suo branch corrente. */
+export type GithubServiceStatus_Deserialize = {
+	/**  Servizio. */
+	serviceId: string,
+	/**  `owner/repo`. */
+	repo: string,
+	/**  Branch controllato. */
+	branch: string,
+	/**  Stato sintetico della CI. */
+	ci: CiState,
+	/**  Ultimo run di ogni workflow sul branch, dal più recente. */
+	runs: CiRun_Deserialize[],
+	/**  Il commit dell'ultimo run coincide con HEAD locale (`None` se non noto). */
+	headMatches?: boolean | null,
+	/**  Pull request aperte dal branch. */
+	pulls: PullRequestInfo_Deserialize[],
+	/**  Ultimo controllo riuscito (ms dall'epoca). */
+	checkedAt?: number | null,
+	/**  Ultimo errore (lo stato precedente resta valido). */
+	issue?: GithubIssue_Deserialize | null,
+};
+
+/**  Stato GitHub di un servizio per il suo branch corrente. */
+export type GithubServiceStatus_Serialize = {
+	/**  Servizio. */
+	serviceId: string,
+	/**  `owner/repo`. */
+	repo: string,
+	/**  Branch controllato. */
+	branch: string,
+	/**  Stato sintetico della CI. */
+	ci: CiState,
+	/**  Ultimo run di ogni workflow sul branch, dal più recente. */
+	runs: CiRun_Serialize[],
+	/**  Il commit dell'ultimo run coincide con HEAD locale (`None` se non noto). */
+	headMatches: boolean | null,
+	/**  Pull request aperte dal branch. */
+	pulls: PullRequestInfo_Serialize[],
+	/**  Ultimo controllo riuscito (ms dall'epoca). */
+	checkedAt: number | null,
+	/**  Ultimo errore (lo stato precedente resta valido). */
+	issue: GithubIssue_Serialize | null,
+};
+
+/**  Nuovo stato GitHub di un servizio (CI del branch, PR aperte, errore di lettura). */
+export type GithubStatusChanged = GithubStatusChanged_Serialize | GithubStatusChanged_Deserialize;
+
+/**  Nuovo stato GitHub di un servizio (CI del branch, PR aperte, errore di lettura). */
+export type GithubStatusChanged_Deserialize = GithubServiceStatus_Deserialize;
+
+/**  Nuovo stato GitHub di un servizio (CI del branch, PR aperte, errore di lettura). */
+export type GithubStatusChanged_Serialize = GithubServiceStatus_Serialize;
 
 /**  Gruppo creato dall'utente. */
 export type GroupNode = GroupNode_Serialize | GroupNode_Deserialize;
@@ -1793,7 +2020,9 @@ export type OperationKind =
 /**  Fix proposto dall'AI su un branch dedicato. */
 "ai_fix" | 
 /**  Scarta un fix: ritorno al branch di partenza, branch di fix eliminato. */
-"ai_discard";
+"ai_discard" | 
+/**  Run di GitHub Actions fallito, importato come errore (Fase 6). */
+"github_ci";
 
 /**  Perché un override non si applica più. */
 export type OrphanReason = 
@@ -2262,6 +2491,57 @@ export type ProviderHealth_Serialize = {
 	error: OpError_Serialize | null,
 };
 
+/**  Una pull request aperta dal branch. */
+export type PullRequestInfo = PullRequestInfo_Serialize | PullRequestInfo_Deserialize;
+
+/**  Una pull request aperta dal branch. */
+export type PullRequestInfo_Deserialize = {
+	/**  Numero. */
+	number: number,
+	/**  Titolo. */
+	title: string,
+	/**  `open` / `draft`. */
+	state: string,
+	/**  Link. */
+	url: string,
+	/**  Autore. */
+	author?: string | null,
+	/**  Branch di destinazione. */
+	base?: string | null,
+	/**  Ultimo aggiornamento (ISO 8601). */
+	updatedAt: string,
+};
+
+/**  Una pull request aperta dal branch. */
+export type PullRequestInfo_Serialize = {
+	/**  Numero. */
+	number: number,
+	/**  Titolo. */
+	title: string,
+	/**  `open` / `draft`. */
+	state: string,
+	/**  Link. */
+	url: string,
+	/**  Autore. */
+	author: string | null,
+	/**  Branch di destinazione. */
+	base: string | null,
+	/**  Ultimo aggiornamento (ISO 8601). */
+	updatedAt: string,
+};
+
+/**  Limite di richieste dell'API (risorsa `core`). */
+export type RateLimitInfo = {
+	/**  Richieste per finestra. */
+	limit: number,
+	/**  Richieste rimaste. */
+	remaining: number,
+	/**  Richieste usate. */
+	used: number,
+	/**  Fine della finestra (ms dall'epoca). */
+	resetAt: number | null,
+};
+
 /**  Un target Docker con le impostazioni effettive del progetto applicate. */
 export type ResolvedTarget = ResolvedTarget_Serialize | ResolvedTarget_Deserialize;
 
@@ -2318,7 +2598,9 @@ export type Resource =
 /**  Push Docker (Fase 4). */
 "docker_push" | 
 /**  Analisi AI (Fase 5). */
-"ai";
+"ai" | 
+/**  API di GitHub (Fase 6: log dei run di CI falliti). */
+"github";
 
 /**  Una radice nell'albero, con l'esito dell'ultima scansione. */
 export type RootNode = {
@@ -2725,6 +3007,13 @@ export type TargetPreview_Serialize = {
 	/**  Problema della configurazione (nome dell'immagine non valido…). */
 	problem: string | null,
 };
+
+/**  Da dove viene il token. */
+export type TokenSource = 
+/**  `gh auth token`. */
+"gh_cli" | 
+/**  Keyring di sistema (inserito nelle impostazioni). */
+"keyring";
 
 /**  Strumento esterno. */
 export type ToolId = 

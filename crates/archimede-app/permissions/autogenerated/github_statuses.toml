@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-github-statuses"
+description = "Enables the github_statuses command without any pre-configured scope."
+commands.allow = ["github_statuses"]
+
+[[permission]]
+identifier = "deny-github-statuses"
+description = "Denies the github_statuses command without any pre-configured scope."
+commands.deny = ["github_statuses"]

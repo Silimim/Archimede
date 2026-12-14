@@ -39,6 +39,12 @@
     "allow-list-ai-sessions",
     "allow-get-ai-session",
     "allow-get-ai-diff",
-    "allow-accept-ai-fix"
+    "allow-accept-ai-fix",
+    "allow-github-auth-status",
+    "allow-set-github-token",
+    "allow-github-watch",
+    "allow-github-refresh",
+    "allow-github-statuses",
+    "allow-open-github-link"
   ]
 }

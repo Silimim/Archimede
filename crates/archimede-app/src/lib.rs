@@ -5,6 +5,7 @@
 
 mod commands;
 mod events;
+mod github;
 mod state;
 mod window_effects;
 
@@ -12,7 +13,10 @@ use tauri::Manager;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
 pub use commands::{AppInfo, CommandError};
-pub use events::{AiSessionChanged, JobFinished, JobUpdated, NodeHealthChanged, TreeChanged};
+pub use events::{
+    AiSessionChanged, GithubAuthChanged, GithubStatusChanged, JobFinished, JobUpdated,
+    NodeHealthChanged, TreeChanged,
+};
 
 /// Percorso dei binding TypeScript generati, relativo al manifest di questo crate.
 pub const BINDINGS_PATH: &str =
@@ -63,13 +67,21 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_ai_session,
             commands::get_ai_diff,
             commands::accept_ai_fix,
+            commands::github_auth_status,
+            commands::set_github_token,
+            commands::github_watch,
+            commands::github_refresh,
+            commands::github_statuses,
+            commands::open_github_link,
         ])
         .events(collect_events![
             TreeChanged,
             NodeHealthChanged,
             JobUpdated,
             JobFinished,
-            AiSessionChanged
+            AiSessionChanged,
+            GithubStatusChanged,
+            GithubAuthChanged
         ])
 }
 
@@ -110,6 +122,13 @@ pub fn run() {
             if let state::CoreState::Ready(core) = app.state::<state::CoreState>().inner() {
                 let _ = core.app.set(app.handle().clone());
                 start_workspace(core.workspace.clone());
+                // Token GitHub (`gh auth token` o keyring) in background: la finestra non
+                // aspetta la rete.
+                let github = std::sync::Arc::clone(&core.github);
+                let engine = core.engine.as_ref().ok().cloned();
+                tauri::async_runtime::spawn(async move {
+                    github.authenticate(engine.as_ref()).await;
+                });
             }
             Ok(())
         })
@@ -174,6 +193,8 @@ mod tests {
             "subscribeJobLog",
             "jobUpdated",
             "jobFinished",
+            "githubWatch",
+            "githubStatusChanged",
         ] {
             assert!(content.contains(name), "{name} manca nei binding");
         }
