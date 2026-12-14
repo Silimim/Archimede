@@ -23,6 +23,8 @@
     stepsByService,
     type Job,
   } from '../jobs';
+  import { isAiJob } from '../ai';
+  import { ai } from '../stores/ai.svelte';
   import { jobs } from '../stores/jobs.svelte';
   import { settings } from '../stores/settings.svelte';
   import { ui } from '../stores/ui.svelte';
@@ -174,6 +176,16 @@
                     {t('dock.cancel')}
                   </Button>
                 {/if}
+                {#if selected.kind === 'ai_analyze' || selected.kind === 'ai_fix'}
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon="sparkle"
+                    onclick={() => (ui.aiSessionId = selected.id)}
+                  >
+                    {t('dock.aiResult')}
+                  </Button>
+                {/if}
                 {#if selected.canRetryFailed}
                   <Button
                     size="sm"
@@ -232,7 +244,7 @@
                     </Button>
                   </div>
                 {/if}
-                {#if stashes.length > 0 && selected.status !== 'running'}
+                {#if stashes.length > 0 && selected.status !== 'running' && !ai.fixPending(selected.id)}
                   <div class="callout" role="note">
                     <Icon name="layers" size={16} />
                     <p>
@@ -288,6 +300,15 @@
                               >
                                 {t('dock.report')}
                               </button>
+                              {#if !isAiJob(selected.kind) && ai.ready}
+                                <button
+                                  type="button"
+                                  class="link"
+                                  onclick={() => ai.analyzeStep(selected.id, step.id)}
+                                >
+                                  {t('dock.analyze')}
+                                </button>
+                              {/if}
                             {/if}
                           </span>
                         </div>

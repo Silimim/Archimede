@@ -32,6 +32,10 @@ describe('impostazioni', () => {
       motion: 'reduced',
       windowEffect: false,
       onboardingDone: true,
+      aiModel: ' gemini-4-hydrogen-high ',
+      aiTimeoutSecs: 900,
+      aiAutoAnalyze: true,
+      aiSkipPermissions: true,
     });
     expect(parseSettings(raw)).toEqual({
       theme: 'light',
@@ -39,7 +43,21 @@ describe('impostazioni', () => {
       motion: 'reduced',
       windowEffect: false,
       onboardingDone: true,
+      aiModel: 'gemini-4-hydrogen-high',
+      aiTimeoutSecs: 900,
+      aiAutoAnalyze: true,
+      aiSkipPermissions: true,
     });
+  });
+
+  it('AI: analisi automatica e permessi avanzati spenti di default, timeout nei limiti', () => {
+    expect(DEFAULT_SETTINGS.aiAutoAnalyze).toBe(false);
+    expect(DEFAULT_SETTINGS.aiSkipPermissions).toBe(false);
+    expect(DEFAULT_SETTINGS.aiModel).toBe('');
+    expect(parseSettings(JSON.stringify({ aiTimeoutSecs: 5 })).aiTimeoutSecs).toBe(30);
+    expect(parseSettings(JSON.stringify({ aiTimeoutSecs: 99999 })).aiTimeoutSecs).toBe(3600);
+    expect(parseSettings(JSON.stringify({ aiTimeoutSecs: 'x' })).aiTimeoutSecs).toBe(600);
+    expect(parseSettings(JSON.stringify({ aiAutoAnalyze: 'si' })).aiAutoAnalyze).toBe(false);
   });
 
   it('legge dallo storage e salva a ogni modifica', () => {

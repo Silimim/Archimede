@@ -7,6 +7,7 @@
   import type { Command } from './actions/palette';
   import Constellation from './canvas/Constellation.svelte';
   import ActionDialog from './components/ActionDialog.svelte';
+  import AiPanel from './components/AiPanel.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import ContextMenuHost from './components/ContextMenuHost.svelte';
   import EmptyState from './components/EmptyState.svelte';
@@ -25,6 +26,7 @@
   import { glass } from './glass/runtime.svelte';
   import { TIERS, type Quality } from './glass/tier';
   import { t, type MessageKey } from './i18n';
+  import { ai } from './stores/ai.svelte';
   import { jobs } from './stores/jobs.svelte';
   import { nav } from './stores/navigation.svelte';
   import { settings } from './stores/settings.svelte';
@@ -245,6 +247,7 @@
     });
     void tools.refresh();
     void jobs.init();
+    void ai.init();
 
     // Inattività: dopo 15 s senza input, o con la finestra non attiva, il galleggiamento
     // delle bolle si ferma (CPU ~0% a riposo, §12.2).
@@ -266,7 +269,10 @@
     window.addEventListener('wheel', active, opts);
     window.addEventListener('focus', active);
     window.addEventListener('blur', idle);
-    const refreshDocker = (): void => tools.onFocus();
+    const refreshDocker = (): void => {
+      tools.onFocus();
+      ai.onFocus();
+    };
     window.addEventListener('focus', refreshDocker);
     active();
     return () => {
@@ -280,6 +286,7 @@
       window.removeEventListener('focus', refreshDocker);
       workspace.dispose();
       jobs.dispose();
+      ai.dispose();
     };
   });
 </script>
@@ -316,6 +323,7 @@
 
 <ContextMenuHost />
 <ActionDialog />
+<AiPanel />
 <GitOperationDialog />
 <DockerOperationDialog />
 <DockerConfigDialog />

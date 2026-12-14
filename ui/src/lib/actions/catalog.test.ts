@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { findNode, type NodeRef } from '../canvas/scene';
 import { demoTree } from '../demo';
+import type { AiStatus } from '../ai';
 import { t } from '../i18n';
 import type { ToolHealth } from '../stores/tools.svelte';
 import type { ToolId } from '../bindings';
@@ -29,12 +30,14 @@ function menu(
   from: Tree = tree,
   jobs?: ActionContext['jobs'],
   buildxMissing = false,
+  ai?: AiStatus,
 ) {
   const entries = actionsFor(ref(id, from), {
     tree: from,
     tool: (tool) => tools[tool] ?? 'ok',
     buildxMissing,
     ...(jobs ? { jobs } : {}),
+    ...(ai ? { ai } : {}),
   });
   return new Map(entries.map((e) => [e.id, e]));
 }
@@ -54,11 +57,33 @@ describe('menu contestuale (§6.2)', () => {
     expect(service.has('openGithub')).toBe(true);
   });
 
-  it('git e Docker sono attivi, l’AI resta disabilitata con un motivo', () => {
+  it('l’analisi AI è attiva sugli errori aperti, altrimenti dice perché no', () => {
+    const service = menu('demo:/shop/api', {}, tree, undefined, false, 'ok');
+    expect(service.get('analyze')?.enabled).toBe(true);
+    expect(service.get('analyze')?.label).toBe(t('action.analyze'));
+    expect(IMMEDIATE.has('analyze')).toBe(true);
+    // Un servizio del progetto è già in analisi: niente seconda sessione.
+    const project = menu('demo:/shop', {}, tree, undefined, false, 'ok');
+    expect(project.get('analyze')?.label).toBe(t('action.analyzeAll'));
+    expect(project.get('analyze')?.reason).toBe(t('reason.aiRunning'));
+    expect(menu('demo:/blog', {}, tree, undefined, false, 'ok').get('analyze')?.reason).toBe(
+      t('reason.noErrors'),
+    );
+    expect(
+      menu('demo:/shop/api', {}, tree, undefined, false, 'unauthenticated').get('analyze')?.reason,
+    ).toBe(t('reason.agyNotAuthenticated'));
+    // Il core trova agy anche fuori dal PATH: il suo stato vale più del rilevamento.
+    expect(
+      menu('demo:/shop/api', { agy: 'missing' }, tree, undefined, false, 'ok').get('analyze')
+        ?.enabled,
+    ).toBe(true);
+    expect(
+      menu('demo:/shop/api', {}, tree, undefined, false, 'missing').get('analyze')?.reason,
+    ).toBe(t('reason.agyMissing'));
+  });
+
+  it('git e Docker sono attivi', () => {
     const service = menu('demo:/shop/api');
-    const ai = service.get('analyze');
-    expect(ai?.enabled).toBe(false);
-    expect(ai?.reason).toBeTruthy();
     for (const id of ['dockerBuild', 'dockerPush', 'dockerBuildPush'] as ActionId[]) {
       expect(service.get(id)?.enabled, id).toBe(true);
       expect(DOCKER_DIALOG.has(id)).toBe(true);

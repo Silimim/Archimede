@@ -5,6 +5,8 @@
   import { glass } from '../glass/runtime.svelte';
   import { TIERS, type Quality } from '../glass/tier';
   import { t, type MessageKey } from '../i18n';
+  import { AI_TIMEOUT_MAX, AI_TIMEOUT_MIN, clampTimeout } from '../ai';
+  import { ai } from '../stores/ai.svelte';
   import { settings, type MotionPreference, type ThemePreference } from '../stores/settings.svelte';
   import { ui } from '../stores/ui.svelte';
   import { workspace } from '../stores/workspace.svelte';
@@ -16,6 +18,8 @@
     if (ui.settingsOpen && !open) {
       open = true;
       void loadOverrides();
+      // I modelli del piano (qualche secondo, solo all'apertura delle impostazioni).
+      void ai.refreshHealth(true, false);
     } else if (!ui.settingsOpen && open) {
       open = false;
     }
@@ -33,6 +37,13 @@
   const QUALITIES: Quality[] = ['auto', ...TIERS];
   const THEMES: ThemePreference[] = ['dark', 'light', 'system'];
   const MOTIONS: MotionPreference[] = ['auto', 'full', 'reduced'];
+
+  const models = $derived(ai.health?.models ?? null);
+  const claudeModels = $derived(models?.filter((m) => m.claude) ?? []);
+  /** Il modello salvato non è più nel piano: resta selezionabile, segnalato. */
+  const unknownModel = $derived(
+    settings.aiModel !== '' && models !== null && !models.some((m) => m.id === settings.aiModel),
+  );
 
   const decision = $derived(glass.decision);
   const stats = $derived(glass.stats);
@@ -228,6 +239,93 @@
       {/if}
     </section>
 
+    <section aria-labelledby="set-ai">
+      <h3 id="set-ai">{t('settings.ai')}</h3>
+      <p class="hint">
+        {#if ai.status === 'ok'}
+          {t('settings.aiReady', { version: ai.health?.version ?? '?' })}
+        {:else if ai.status === 'unauthenticated'}
+          {t('tool.agyLogin')}
+        {:else if ai.status === 'missing'}
+          {t('reason.agyMissing')}
+        {:else}
+          {t('settings.aiUnknown')}
+        {/if}
+      </p>
+
+      <label class="field">
+        <span>{t('settings.aiModel')}</span>
+        <select
+          value={settings.aiModel}
+          onchange={(e) => settings.update({ aiModel: e.currentTarget.value })}
+        >
+          <option value="">{t('settings.aiModelDefault')}</option>
+          {#if claudeModels.length > 0}
+            <optgroup label="Claude">
+              {#each claudeModels as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
+            </optgroup>
+          {/if}
+          {#each models?.filter((m) => !m.claude) ?? [] as m (m.id)}
+            <option value={m.id}>{m.name}</option>
+          {/each}
+          {#if unknownModel || (settings.aiModel !== '' && models === null)}
+            <option value={settings.aiModel}>{settings.aiModel}</option>
+          {/if}
+        </select>
+      </label>
+      <p class="hint">
+        {#if ai.checking && models === null}
+          {t('settings.aiModelsLoading')}
+        {:else if models !== null && claudeModels.length === 0}
+          {t('settings.aiNoClaude')}
+        {:else if unknownModel}
+          {t('settings.aiModelGone')}
+        {:else}
+          {t('settings.aiModelHelp')}
+        {/if}
+      </p>
+
+      <label class="field">
+        <span>{t('settings.aiTimeout')}</span>
+        <input
+          type="number"
+          min={AI_TIMEOUT_MIN}
+          max={AI_TIMEOUT_MAX}
+          step="30"
+          value={settings.aiTimeoutSecs}
+          onchange={(e) =>
+            settings.update({ aiTimeoutSecs: clampTimeout(e.currentTarget.valueAsNumber) })}
+        />
+      </label>
+
+      <label class="switch">
+        <input
+          type="checkbox"
+          checked={settings.aiAutoAnalyze}
+          onchange={(e) => settings.update({ aiAutoAnalyze: e.currentTarget.checked })}
+        />
+        <span>
+          {t('settings.aiAuto')}
+          <small>{t('settings.aiAutoHelp')}</small>
+        </span>
+      </label>
+
+      <details class="advanced">
+        <summary>{t('settings.advanced')}</summary>
+        <label class="switch">
+          <input
+            type="checkbox"
+            checked={settings.aiSkipPermissions}
+            onchange={(e) => settings.update({ aiSkipPermissions: e.currentTarget.checked })}
+          />
+          <span>
+            {t('settings.aiSkipPermissions')}
+            <small class="danger">{t('settings.aiSkipPermissionsWarning')}</small>
+          </span>
+        </label>
+      </details>
+    </section>
+
     {#if workspace.appInfo}
       <section aria-labelledby="set-info">
         <h3 id="set-info">{t('settings.info')}</h3>
@@ -391,6 +489,38 @@
   .tag {
     font-size: var(--text-xs);
     color: var(--state-warn);
+  }
+
+  .field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+  }
+
+  .field select,
+  .field input {
+    min-width: 220px;
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--field);
+    color: var(--text);
+    font: inherit;
+  }
+
+  .advanced {
+    margin-top: var(--space-3);
+  }
+
+  .advanced summary {
+    cursor: pointer;
+    color: var(--text-muted);
+  }
+
+  .danger {
+    color: var(--state-err);
   }
 
   .row {
