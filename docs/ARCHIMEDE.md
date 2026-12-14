@@ -779,8 +779,9 @@ Da rifinire nella Fase 2 con una pagina "playground" del design system interna a
 | Performance | Benchmark scansione (criterion), misure FPS manuali per tier | Budget §12.2 |
 | Lint/format | `clippy -D warnings`, `rustfmt`, ESLint, Prettier, `svelte-check` | Sempre in CI |
 
-CI su GitHub Actions con matrice **windows-latest + ubuntu-latest** (macOS dalla Fase 8): lint,
-test, build dei bundle, artefatti scaricabili per ogni PR.
+CI su GitHub Actions con matrice **windows-latest + ubuntu-latest** (macOS dalla Fase 8): lint e
+test su ogni PR; build dei bundle con artefatti scaricabili su `main` e a richiesta
+("Run workflow" sul branch della PR), perché la build di release con LTO è la parte più lenta.
 
 ---
 

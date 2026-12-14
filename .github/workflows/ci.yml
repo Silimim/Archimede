@@ -16,10 +16,16 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Niente debug info nei build di clippy e dei test: i file in target/ diventano molto più
+  # piccoli (link più veloce, cache più leggera) e il runner Linux non esaurisce il disco
+  # mentre rust-cache salva. I messaggi di panic riportano comunque file e riga.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  build:
-    name: ${{ matrix.name }}
+  # Controlli e test: girano su ogni PR e su main.
+  check:
+    name: Controlli (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -50,7 +56,12 @@ jobs:
       - name: Toolchain Rust
         run: rustup toolchain install
 
+      # La cache si salva solo da main: le PR ripristinano quella di main invece di
+      # crearne una propria da ~2 GB che fa scadere le altre (limite di 10 GB del repo).
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Dipendenze npm
         run: npm ci
@@ -77,6 +88,49 @@ jobs:
       # committati, altrimenti contratto Rust e UI non sono allineati.
       - name: Binding TypeScript aggiornati
         run: git diff --exit-code -- ui/src/lib/bindings.ts
+
+  # Bundle installabili: build di release con LTO (lenta), quindi solo su main o a mano
+  # ("Run workflow" su qualsiasi branch, anche quello di una PR). Job separato: runner,
+  # disco e cache propri, e in parallelo ai controlli.
+  bundle:
+    name: Bundle (${{ matrix.name }})
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+          - name: Linux
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dipendenze di sistema (WebKitGTK 4.1)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential file patchelf \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Toolchain Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: bundle
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Dipendenze npm
+        run: npm ci
 
       - name: Build Tauri (bundle)
         run: npm run build
