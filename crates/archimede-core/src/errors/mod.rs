@@ -96,6 +96,8 @@ pub mod codes {
     pub const AI_NOT_AUTHENTICATED: &str = "AI_NOT_AUTHENTICATED";
     pub const AI_TIMEOUT: &str = "AI_TIMEOUT";
     pub const AI_MODEL_UNAVAILABLE: &str = "AI_MODEL_UNAVAILABLE";
+    pub const AI_QUOTA_EXCEEDED: &str = "AI_QUOTA_EXCEEDED";
+    pub const AI_FIX_INVALID: &str = "AI_FIX_INVALID";
     pub const AI_UNKNOWN: &str = "AI_UNKNOWN";
 
     pub const PROCESS_TIMEOUT: &str = "PROCESS_TIMEOUT";
@@ -445,14 +447,14 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         C::Ai,
         false,
         "Antigravity CLI (agy) non è installata",
-        "Installa agy e riavvia Archimede.",
+        "Installa Antigravity CLI (https://antigravity.google/docs/cli) e riavvia Archimede.",
     ),
     spec(
         AI_NOT_AUTHENTICATED,
         C::Ai,
         false,
         "Antigravity CLI non è autenticata",
-        "Esegui l'accesso con agy.",
+        "Esegui `agy login` in un terminale (una volta sola), poi riprova.",
     ),
     spec(
         AI_TIMEOUT,
@@ -465,8 +467,22 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         AI_MODEL_UNAVAILABLE,
         C::Ai,
         false,
-        "il modello AI non è disponibile",
-        "Scegli un altro modello.",
+        "il modello AI scelto non è disponibile sul tuo piano",
+        "Scegli un altro modello nelle impostazioni (l'elenco viene da `agy models`).",
+    ),
+    spec(
+        AI_QUOTA_EXCEEDED,
+        C::Ai,
+        false,
+        "la quota del piano Antigravity è esaurita",
+        "Controlla la quota con `agy usage` e riprova dopo il ripristino, o scegli un modello più economico.",
+    ),
+    spec(
+        AI_FIX_INVALID,
+        C::Ai,
+        false,
+        "il fix dell'AI ha lasciato il repository in uno stato inatteso",
+        "Controlla il branch di fix e il log della sessione; puoi scartare il fix.",
     ),
     spec(
         AI_UNKNOWN,
