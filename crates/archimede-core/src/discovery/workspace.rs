@@ -919,18 +919,20 @@ impl Workspace {
     }
 }
 
-/// Servizi in esecuzione → `running`, errori aperti → `error` con il motivo; progetti e
-/// gruppi vengono riaggregati.
+/// Servizi in esecuzione → `running`, errori aperti → `error` con il motivo, sessione AI
+/// al lavoro → `analyzing` (vince sull'errore che sta analizzando, §4); progetti e gruppi
+/// vengono riaggregati.
 fn apply_operations(tree: &mut WorkspaceTree, ops: &OpsOverlay) {
-    if ops.running.is_empty() && ops.errors.is_empty() {
+    if ops.running.is_empty() && ops.errors.is_empty() && ops.analyzing.is_empty() {
         return;
     }
     for project in &mut tree.projects {
         let mut touched = false;
         for service in &mut project.services {
             let running = ops.running.contains(&service.id);
+            let analyzing = ops.analyzing.contains(&service.id);
             let errors = ops.errors.get(&service.id).filter(|e| !e.is_empty());
-            if !running && errors.is_none() {
+            if !running && !analyzing && errors.is_none() {
                 continue;
             }
             touched = true;
@@ -950,6 +952,10 @@ fn apply_operations(tree: &mut WorkspaceTree, ops: &OpsOverlay) {
                         job_id: e.job_id.clone(),
                         step_id: e.step_id.clone(),
                     }));
+            }
+            if analyzing {
+                health.state = Health::Analyzing;
+                health.reasons.push(HealthReason::AiAnalyzing);
             }
             health.counts = HealthCounts::of(health.state);
         }

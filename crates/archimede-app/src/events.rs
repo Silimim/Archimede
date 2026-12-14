@@ -1,5 +1,6 @@
 //! Eventi verso la UI (§11.3): la UI non fa polling, reagisce ai cambiamenti.
 
+use archimede_core::engine::ai_session::AiSession;
 use archimede_core::engine::model::JobSummary;
 use archimede_core::model::{HealthChange, TreeChange};
 use serde::{Deserialize, Serialize};
@@ -24,3 +25,8 @@ pub struct JobUpdated(pub JobSummary);
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 #[tauri_specta(event_name = "job_finished")]
 pub struct JobFinished(pub JobSummary);
+
+/// Una sessione AI è cambiata (avvio, diagnosi pronta, fix proposto, accettato o scartato).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "ai_session_changed")]
+pub struct AiSessionChanged(pub AiSession);

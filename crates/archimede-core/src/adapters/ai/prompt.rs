@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use super::AiMode;
+use super::{AiDiagnosis, AiMode};
 
 /// Schema JSON dell'output strutturato (`--json-schema`): la card del pannello AI.
 pub const DIAGNOSIS_SCHEMA: &str = r#"{"type":"object","properties":{"rootCause":{"type":"string","description":"Causa radice del fallimento"},"files":{"type":"array","items":{"type":"string"},"description":"File coinvolti, relativi al repository (con la riga se nota)"},"proposedFix":{"type":"string","description":"Correzione proposta o, in modalità fix, modifiche fatte"},"confidence":{"type":"string","enum":["bassa","media","alta"]}},"required":["rootCause","files","proposedFix","confidence"]}"#;
@@ -38,6 +38,8 @@ pub struct PromptInput {
     pub reports: Vec<PromptReport>,
     /// Iterazione di un fix: le indicazioni dell'utente.
     pub feedback: Option<String>,
+    /// Fix: la diagnosi dell'analisi da cui si parte.
+    pub previous: Option<AiDiagnosis>,
 }
 
 /// Il prompt per la CLI.
@@ -92,6 +94,16 @@ pub fn build_prompt(input: &PromptInput) -> String {
             p.push('\n');
         }
     }
+    if input.feedback.is_none()
+        && let Some(previous) = &input.previous
+    {
+        let _ = writeln!(
+            p,
+            "Diagnosi dell'analisi precedente (verificala): causa radice: {}; correzione suggerita: {}.",
+            previous.root_cause.trim(),
+            previous.proposed_fix.trim()
+        );
+    }
     p.push_str(match input.mode {
         AiMode::Analyze => {
             "Obiettivo: individua la causa radice senza modificare file e senza eseguire comandi che cambiano lo stato.\n"
@@ -128,6 +140,7 @@ mod tests {
             project: "shop".into(),
             reports: vec![report("shop/api", "DOCKER_BUILD_STEP_FAILED")],
             feedback: None,
+            previous: None,
         });
         assert_eq!(
             prompt,
@@ -146,6 +159,7 @@ mod tests {
             project: "shop".into(),
             reports: vec![report("shop/api", "X")],
             feedback: None,
+            previous: None,
         });
         assert!(fix.contains("correggi il problema con la modifica minima"));
         assert!(fix.contains("Non eseguire push"));
@@ -155,6 +169,7 @@ mod tests {
             project: "shop".into(),
             reports: vec![report("shop/api", "A"), report("shop/web", "B")],
             feedback: None,
+            previous: None,
         });
         assert!(project.contains("analizzare 2 operazioni fallite nel progetto \"shop\""));
         assert!(project.contains("- shop/web (B), repository /ws/shop/api"));
@@ -164,6 +179,7 @@ mod tests {
             project: "shop".into(),
             reports: vec![report("shop/api", "A")],
             feedback: Some("usa la versione 20 di node".into()),
+            previous: None,
         });
         assert!(again.starts_with("Prosegui la correzione"));
         assert!(again.contains("Indicazioni dell'utente: usa la versione 20 di node"));

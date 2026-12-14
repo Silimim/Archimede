@@ -13,6 +13,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use super::ai_ops;
 use super::clock::{format_utc, now_ms, random_unit};
 use super::config::EngineConfig;
 use super::docker_ops;
@@ -24,6 +25,7 @@ use super::model::{
 };
 use super::steps::{JobRecord, RepoAccess, StepAction, StepRecord};
 use crate::Database;
+use crate::adapters::ai::{AiProvider, ProviderHealth};
 use crate::adapters::docker::settings::SecretStore;
 use crate::adapters::git::cli::{GitCli, stale_lock};
 use crate::adapters::git::inspect;
@@ -50,6 +52,8 @@ pub enum EngineEvent {
     JobFinished(JobSummary),
     /// Sono cambiati i servizi in esecuzione o gli errori aperti.
     Overlay(OpsOverlay),
+    /// Una sessione AI è cambiata (creata, conclusa, fix accettato o scartato).
+    AiSession(Box<super::ai_session::AiSession>),
 }
 
 /// Destinatario degli eventi dell'engine.
@@ -81,6 +85,10 @@ pub(crate) struct Inner {
     pub dirty_jobs: Mutex<BTreeSet<String>>,
     pub flush_scheduled: AtomicBool,
     pub last_overlay: Mutex<Option<OpsOverlay>>,
+    /// Provider AI (sostituibile: test con un `agy` finto).
+    pub ai: std::sync::RwLock<Arc<dyn AiProvider>>,
+    /// Ultimo stato del provider AI, con l'istante della verifica.
+    pub ai_health: tokio::sync::Mutex<Option<(std::time::Instant, ProviderHealth)>>,
 }
 
 impl Inner {
@@ -98,6 +106,11 @@ impl Inner {
                 None
             }
         }
+    }
+
+    /// Provider AI corrente.
+    pub fn ai_provider(&self) -> Arc<dyn AiProvider> {
+        Arc::clone(&self.ai.read().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// git rilevato (riprovato a ogni richiesta finché non c'è).
@@ -219,22 +232,32 @@ impl Inner {
     /// Servizi in esecuzione ed errori aperti.
     pub fn overlay(&self) -> OpsOverlay {
         let mut running = BTreeSet::new();
+        let mut analyzing = BTreeSet::new();
         let jobs: Vec<Arc<ActiveJob>> = lock(&self.active).values().cloned().collect();
         for job in jobs {
             for step in &lock(&job.record).steps {
-                if step.status.is_active() {
-                    running.insert(step.service.id.clone());
+                if !step.status.is_active() {
+                    continue;
+                }
+                match &step.action {
+                    StepAction::AiSession { services, .. } => {
+                        analyzing.extend(services.iter().cloned());
+                    }
+                    _ => {
+                        running.insert(step.service.id.clone());
+                    }
                 }
             }
         }
         OpsOverlay {
             running,
             errors: lock(&self.open_errors).clone(),
+            analyzing,
         }
     }
 
     pub fn open_error(&self, job_id: &str, step: &StepRecord, err: &OpError) {
-        if err.is_cancellation() {
+        if err.is_cancellation() || !step.action.opens_errors() {
             return;
         }
         let open = OpenError {
@@ -266,7 +289,12 @@ impl Inner {
     }
 
     /// Dopo un ripristino di stash riuscito, il job che l'aveva creato non lo propone più.
-    fn mark_stash_restored(self: &Arc<Self>, source_job: &str, service_id: &str, message: &str) {
+    pub(crate) fn mark_stash_restored(
+        self: &Arc<Self>,
+        source_job: &str,
+        service_id: &str,
+        message: &str,
+    ) {
         let update = |record: &mut JobRecord| -> Vec<StepRecord> {
             let mut changed = Vec::new();
             for step in &mut record.steps {
@@ -303,6 +331,8 @@ pub(crate) enum Tool {
     Git,
     /// `docker`.
     Docker,
+    /// Il provider AI (`agy`): usa anche git per lo stato e il branch di fix.
+    Ai,
 }
 
 /// Contesto di esecuzione di un tentativo di uno step.
@@ -321,7 +351,7 @@ pub(crate) struct StepContext {
     pub tool: Tool,
 }
 
-struct LogSink(Arc<StepLog>);
+pub(crate) struct LogSink(pub Arc<StepLog>);
 
 impl LineSink for LogSink {
     fn line(&self, stream: Stream, text: &str) {
@@ -366,6 +396,7 @@ impl StepContext {
                 match self.tool {
                     Tool::Git => codes::ENV_GIT_MISSING,
                     Tool::Docker => codes::ENV_DOCKER_MISSING,
+                    Tool::Ai => codes::AI_CLI_MISSING,
                 }
             } else {
                 codes::PROCESS_SPAWN_FAILED
@@ -380,7 +411,7 @@ impl StepContext {
             .iter()
             .map(|l| redactor.redact(l).into_owned())
             .collect();
-        if out.interrupted() && self.tool == Tool::Git {
+        if out.interrupted() && self.tool != Tool::Docker {
             self.cleanup_lock(out.started_at).await;
         }
         let duration = format_ms(u64::try_from(out.duration.as_millis()).unwrap_or(u64::MAX));
@@ -616,10 +647,11 @@ async fn run_step(inner: Arc<Inner>, job: Arc<ActiveJob>, step_id: String) -> St
     };
     let tool = match &step.action {
         StepAction::DockerBuild { .. } | StepAction::DockerPush { .. } => Tool::Docker,
+        StepAction::AiSession { .. } => Tool::Ai,
         _ => Tool::Git,
     };
     let git = match tool {
-        Tool::Git => inner.git_cli().await.ok(),
+        Tool::Git | Tool::Ai => inner.git_cli().await.ok(),
         Tool::Docker => None,
     };
     let semaphore = inner
@@ -695,6 +727,9 @@ async fn run_step(inner: Arc<Inner>, job: Arc<ActiveJob>, step_id: String) -> St
             StepAction::DockerBuild { .. } | StepAction::DockerPush { .. } => {
                 docker_ops::execute(&ctx, &step.action, &secret_env).await
             }
+            StepAction::AiSession { .. } | StepAction::AiDiscard { .. } => {
+                ai_ops::execute(&ctx, &step.action).await
+            }
         };
         drop(permit);
         match result {
@@ -720,7 +755,10 @@ async fn run_step(inner: Arc<Inner>, job: Arc<ActiveJob>, step_id: String) -> St
                 return cancelled(&inner);
             }
             Err(err) => {
-                let allowed = if err.code == codes::PROCESS_TIMEOUT {
+                // Niente retry automatici per l'AI: ogni tentativo consuma quota (§9).
+                let allowed = if resource == Resource::Ai {
+                    0
+                } else if err.code == codes::PROCESS_TIMEOUT {
                     retry.timeout_retries
                 } else if err.retryable {
                     retry.max_retries
@@ -806,6 +844,7 @@ pub(crate) async fn finalize(inner: Arc<Inner>, job: Arc<ActiveJob>) -> JobSumma
     let _ = tokio::task::spawn_blocking(move || {
         reports_inner.logs.finish_job(&reports_record.id);
         write_reports(&reports_inner, &reports_record, git.as_ref(), &docker_tools);
+        ai_ops::finish_session(&reports_inner, &reports_record);
     })
     .await;
 

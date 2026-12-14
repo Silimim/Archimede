@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::adapters::ai::{AiMode, AiOptions};
 use crate::errors::OpError;
 
 /// Stato di un job (§8.1: ogni job termina con un esito esplicito).
@@ -145,6 +146,12 @@ pub enum OperationKind {
     DockerPush,
     /// Build e push (il push di un'immagine parte appena la sua build riesce).
     DockerBuildPush,
+    /// Analisi AI di uno o più errori (Fase 5).
+    AiAnalyze,
+    /// Fix proposto dall'AI su un branch dedicato.
+    AiFix,
+    /// Scarta un fix: ritorno al branch di partenza, branch di fix eliminato.
+    AiDiscard,
 }
 
 /// Cosa fare con le immagini Docker (§7.3, §7.4).
@@ -282,6 +289,16 @@ pub enum Operation {
         /// Cosa fare.
         mode: DockerMode,
     },
+    /// Sessione AI (analisi o fix, §9.2).
+    Ai {
+        /// Cosa chiedere all'agente.
+        spec: Box<crate::engine::ai_session::AiJobSpec>,
+    },
+    /// Scarta il fix di una sessione AI.
+    AiDiscard {
+        /// Sessione.
+        session_id: String,
+    },
 }
 
 impl Operation {
@@ -298,6 +315,11 @@ impl Operation {
                 DockerMode::Push => OperationKind::DockerPush,
                 DockerMode::BuildPush => OperationKind::DockerBuildPush,
             },
+            Self::Ai { spec } => match spec.mode {
+                AiMode::Analyze => OperationKind::AiAnalyze,
+                AiMode::Fix => OperationKind::AiFix,
+            },
+            Self::AiDiscard { .. } => OperationKind::AiDiscard,
         }
     }
 
@@ -377,6 +399,46 @@ pub enum JobRequest {
         mode: DockerMode,
         /// Politica (default: continua sugli errori).
         policy: Option<ExecutionPolicy>,
+    },
+    /// Analisi AI dell'errore di uno step fallito (sola lettura).
+    AiAnalyze {
+        /// Job fallito.
+        job_id: String,
+        /// Step fallito.
+        step_id: String,
+        /// Modello, timeout, permessi.
+        options: AiOptions,
+    },
+    /// Analisi AI di tutti gli errori aperti dei servizi di un nodo, in una sessione.
+    AiAnalyzeNode {
+        /// Nodo (progetto o gruppo; un servizio equivale a un'analisi singola).
+        node_id: String,
+        /// Modello, timeout, permessi.
+        options: AiOptions,
+    },
+    /// Fix proposto dall'AI su `archimede/fix-<jobId>`, a partire da un'analisi.
+    AiFix {
+        /// Sessione di analisi (di un solo servizio).
+        session_id: String,
+        /// Modifiche non committate: blocca (default) o stash automatico confermato.
+        dirty: DirtyPolicy,
+        /// Modello, timeout, permessi.
+        options: AiOptions,
+    },
+    /// Nuova iterazione di un fix (stessa conversazione, stesso branch).
+    AiIterate {
+        /// Sessione di fix.
+        session_id: String,
+        /// Indicazioni per l'agente.
+        feedback: String,
+        /// Modello, timeout, permessi.
+        options: AiOptions,
+    },
+    /// Scarta un fix: torna al branch di partenza, elimina il branch di fix e ripristina
+    /// lo stash automatico.
+    AiDiscard {
+        /// Sessione di fix.
+        session_id: String,
     },
 }
 
@@ -685,6 +747,8 @@ pub struct OpsOverlay {
     pub running: std::collections::BTreeSet<String>,
     /// Errori aperti per servizio.
     pub errors: std::collections::BTreeMap<String, Vec<OpenError>>,
+    /// Servizi su cui lavora una sessione AI (§4: `analyzing`).
+    pub analyzing: std::collections::BTreeSet<String>,
 }
 
 /// Disponibilità di un branch nei servizi (dialog di cambio branch, §7.1).
