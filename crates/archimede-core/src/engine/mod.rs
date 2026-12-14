@@ -6,11 +6,14 @@
 //! - ogni transizione è scritta nel journal prima di essere applicata e notificata;
 //! - al riavvio i job rimasti in corso diventano `interrupted` e si possono riprendere.
 //!
-//! Le azioni sono descritte da [`steps::StepAction`] con una [`model::Resource`]: Docker
-//! e AI (Fasi 4–5) aggiungeranno azioni ed esecutori senza toccare lo scheduler.
+//! Le azioni sono descritte da [`steps::StepAction`] con una [`model::Resource`]: git
+//! (Fase 3) e Docker (Fase 4, build e push con il DAG delle dipendenze); l'AI (Fase 5)
+//! aggiungerà azioni ed esecutori senza toccare lo scheduler.
 
 pub mod clock;
 pub mod config;
+mod docker_ops;
+mod docker_plan;
 mod git_ops;
 pub mod journal;
 pub mod model;
@@ -41,6 +44,7 @@ use self::model::{
 use self::plan::{PlannedJob, plan_operation};
 use self::runner::{ActiveJob, Inner, lock};
 use self::steps::{JobRecord, StepAction, StepRecord, SwitchMode};
+use crate::adapters::docker::settings::{KeyringStore, SecretStore};
 use crate::adapters::git::cli::stale_lock;
 use crate::adapters::git::inspect;
 use crate::logs::{LogLine, LogPage, LogStore, Redactor};
@@ -76,16 +80,43 @@ impl Engine {
     /// lasciati dai loro processi), gli errori aperti vengono ricaricati, la retention dei
     /// log parte in background.
     ///
+    /// I valori dei build arg segreti vengono letti dal keyring di sistema.
+    ///
     /// # Errors
     ///
     /// Errori del database o delle espressioni di redazione configurate.
     pub fn open(
+        db: Database,
+        runs_dir: PathBuf,
+        config: EngineConfig,
+        resolver: Arc<dyn ServiceResolver>,
+        sink: EngineSink,
+        rt: Handle,
+    ) -> Result<Self> {
+        Self::open_with_secrets(
+            db,
+            runs_dir,
+            config,
+            resolver,
+            sink,
+            rt,
+            Arc::new(KeyringStore),
+        )
+    }
+
+    /// Come [`Engine::open`], con un archivio dei segreti diverso dal keyring (test).
+    ///
+    /// # Errors
+    ///
+    /// Errori del database o delle espressioni di redazione configurate.
+    pub fn open_with_secrets(
         mut db: Database,
         runs_dir: PathBuf,
         config: EngineConfig,
         resolver: Arc<dyn ServiceResolver>,
         sink: EngineSink,
         rt: Handle,
+        secrets: Arc<dyn SecretStore>,
     ) -> Result<Self> {
         let (interrupted, steps) = journal::mark_interrupted(db.connection_mut(), now_ms())?;
         if !interrupted.is_empty() {
@@ -101,6 +132,7 @@ impl Engine {
         }
         let redactor = Redactor::new(&config.logs.redact_patterns)
             .map_err(|e| Error::invalid("CONFIG_INVALID", format!("redact_patterns: {e}")))?;
+        let data_dir = runs_dir.clone();
         let logs = LogStore::new(runs_dir, redactor, config.logs.ring_lines);
         let semaphores = [
             Resource::Git,
@@ -116,6 +148,8 @@ impl Engine {
             config,
             logs,
             resolver,
+            secrets,
+            data_dir,
             sink,
             rt,
             semaphores,
@@ -513,9 +547,22 @@ impl Engine {
                     *policy,
                 )
             }
+            JobRequest::Docker {
+                node_id,
+                mode,
+                policy,
+            } => simple(
+                node_id,
+                Operation::Docker { mode: *mode },
+                mode.label(),
+                *policy,
+            ),
             JobRequest::RetryFailed { job_id } => {
                 let source = self.source_job(job_id)?;
-                let services = services_where(&source, |s| s.status == StepStatus::Failed);
+                // Anche i servizi saltati perché una loro dipendenza è fallita.
+                let services = services_where(&source, |s| {
+                    s.status == StepStatus::Failed || s.data.blocked_by.is_some()
+                });
                 if services.is_empty() {
                     return Err(Error::invalid("NOTHING_TO_RETRY", "nessuno step fallito"));
                 }
@@ -613,6 +660,25 @@ impl Engine {
     }
 
     async fn preflight(&self, resolved: &Resolved, job_id: &str) -> Result<PlannedJob> {
+        if let Operation::Docker { mode } = resolved.operation {
+            let resolver = Arc::clone(&self.inner.resolver);
+            let services = resolved.services.clone();
+            let infos = tokio::task::spawn_blocking(move || resolver.docker_services(&services))
+                .await
+                .map_err(|e| Error::invalid("INTERNAL_PANIC", e.to_string()))?;
+            let input = docker_plan::DockerPlanInput {
+                mode,
+                operation: resolved.operation.clone(),
+                title: resolved.title.clone(),
+                policy: resolved.policy,
+                services: resolved.services.clone(),
+                infos,
+                secrets: Arc::clone(&self.inner.secrets),
+                min_free_mib: self.inner.config.docker.min_free_disk_mib,
+                data_dir: self.inner.data_dir.clone(),
+            };
+            return Ok(docker_plan::plan_docker(input).await);
+        }
         let git = self.inner.git_cli().await;
         let operation = resolved.operation.clone();
         let title = resolved.title.clone();
@@ -675,6 +741,19 @@ fn placeholder_action(operation: &Operation) -> StepAction {
                 message: String::new(),
             }
         }
+        Operation::Docker { mode } if mode.builds() => StepAction::DockerBuild {
+            project_id: String::new(),
+            target: String::new(),
+            dockerfile: String::new(),
+            context: String::new(),
+            references: Vec::new(),
+            platforms: Vec::new(),
+            build_args: Vec::new(),
+        },
+        Operation::Docker { .. } => StepAction::DockerPush {
+            target: String::new(),
+            references: Vec::new(),
+        },
     }
 }
 
@@ -685,6 +764,7 @@ fn placeholder_label(operation: &Operation) -> String {
         Operation::SwitchBranch { branch, .. } => format!("Cambio branch → {branch}"),
         Operation::Rollback { .. } => "Rollback".into(),
         Operation::RestoreStashes { .. } => "Ripristino stash".into(),
+        Operation::Docker { mode } => mode.label().into(),
     }
 }
 
@@ -698,7 +778,13 @@ fn build_record(job_id: &str, resolved: &Resolved, planned: &PlannedJob) -> JobR
         seq += 1;
         (format!("s{seq}"), seq)
     };
-    for (plan, planned_steps) in planned.plan.services.iter().zip(&planned.steps) {
+    // Step per nome (dipendenze tra servizi) e step di ogni servizio non eseguito.
+    let mut by_key: HashMap<String, String> = HashMap::new();
+    let mut placeholder_of: HashMap<usize, String> = HashMap::new();
+    let mut pending_needs: Vec<(usize, Vec<String>)> = Vec::new();
+    for (index, (plan, planned_steps)) in
+        planned.plan.services.iter().zip(&planned.steps).enumerate()
+    {
         let base = |id: String, seq: u32, label: String, action: StepAction| StepRecord {
             id,
             seq,
@@ -724,6 +810,12 @@ fn build_record(job_id: &str, resolved: &Resolved, planned: &PlannedJob) -> JobR
                         && let Some(prev) = &previous
                     {
                         record.depends_on.push(prev.clone());
+                    }
+                    if let Some(key) = &step.key {
+                        by_key.insert(key.clone(), id.clone());
+                    }
+                    if !step.needs.is_empty() {
+                        pending_needs.push((steps.len(), step.needs.clone()));
                     }
                     previous = Some(id);
                     steps.push(record);
@@ -754,7 +846,26 @@ fn build_record(job_id: &str, resolved: &Resolved, planned: &PlannedJob) -> JobR
                     }
                     PlannedOutcome::Run { .. } => {}
                 }
+                placeholder_of.insert(index, record.id.clone());
                 steps.push(record);
+            }
+        }
+    }
+    // Una dipendenza da un servizio non eseguito punta al suo step concluso (fallito o
+    // saltato): chi ne dipende viene saltato. Una dipendenza fuori dal job (es. riprova
+    // dei soli falliti) è già soddisfatta.
+    for (position, needs) in pending_needs {
+        for key in needs {
+            let id = by_key.get(&key).cloned().or_else(|| {
+                planned
+                    .provides
+                    .get(&key)
+                    .and_then(|i| placeholder_of.get(i).cloned())
+            });
+            if let Some(id) = id
+                && !steps[position].depends_on.contains(&id)
+            {
+                steps[position].depends_on.push(id);
             }
         }
     }
@@ -934,5 +1045,122 @@ fn branch_union(node: ResolvedNode) -> BranchUnion {
         label: node.label,
         services,
         branches,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model::{DockerMode, JobPlan, ServicePlan};
+    use super::plan::PlannedStep;
+    use super::*;
+    use crate::errors::{OpError, codes};
+
+    fn service(id: &str) -> ServiceRef {
+        ServiceRef {
+            id: id.into(),
+            name: id.into(),
+            path: format!("/ws/{id}"),
+            project: "p".into(),
+        }
+    }
+
+    fn plan(id: &str, outcome: PlannedOutcome) -> ServicePlan {
+        ServicePlan {
+            service: service(id),
+            current_branch: None,
+            dirty: None,
+            will_stash: false,
+            checks: Vec::new(),
+            images: Vec::new(),
+            outcome,
+        }
+    }
+
+    fn build(key: &str, needs: &[&str]) -> PlannedStep {
+        PlannedStep {
+            label: format!("Build {key}"),
+            action: StepAction::DockerPush {
+                target: key.into(),
+                references: Vec::new(),
+            },
+            after_previous: false,
+            key: Some(key.into()),
+            needs: needs.iter().map(|n| (*n).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn cross_service_dependencies_become_step_edges() {
+        let run = || PlannedOutcome::Run {
+            description: String::new(),
+        };
+        let operation = Operation::Docker {
+            mode: DockerMode::BuildPush,
+        };
+        let planned = PlannedJob {
+            plan: JobPlan {
+                kind: operation.kind(),
+                title: "t".into(),
+                policy: ExecutionPolicy::ContinueOnError,
+                services: vec![
+                    plan("base", run()),
+                    plan("api", run()),
+                    plan(
+                        "rotto",
+                        PlannedOutcome::Fail {
+                            error: OpError::new(codes::DOCKER_DOCKERFILE_NOT_FOUND),
+                        },
+                    ),
+                    plan("web", run()),
+                ],
+                checks: Vec::new(),
+                warnings: Vec::new(),
+                runnable: 3,
+                blocked: None,
+            },
+            steps: vec![
+                vec![build("b:base", &[])],
+                // Dipende da base (nel job) e da un target fuori dal job (già costruito).
+                vec![build("b:api", &["b:base", "b:altrove"])],
+                vec![],
+                // Dipende da un servizio bloccato dal preflight.
+                vec![build("b:web", &["b:rotto"])],
+            ],
+            provides: HashMap::from([
+                ("b:base".to_owned(), 0),
+                ("b:api".to_owned(), 1),
+                ("b:rotto".to_owned(), 2),
+                ("b:web".to_owned(), 3),
+            ]),
+        };
+        let resolved = Resolved {
+            operation,
+            title: "t".into(),
+            policy: ExecutionPolicy::ContinueOnError,
+            node_id: None,
+            parent_id: None,
+            services: Vec::new(),
+        };
+        let record = build_record("j1", &resolved, &planned);
+        let id_of = |service: &str| {
+            record
+                .steps
+                .iter()
+                .find(|s| s.service.id == service)
+                .unwrap()
+                .id
+                .clone()
+        };
+        let step = |service: &str| {
+            record
+                .steps
+                .iter()
+                .find(|s| s.service.id == service)
+                .unwrap()
+        };
+        assert!(step("base").depends_on.is_empty());
+        assert_eq!(step("api").depends_on, vec![id_of("base")]);
+        assert_eq!(step("rotto").status, StepStatus::Failed);
+        assert_eq!(step("web").depends_on, vec![id_of("rotto")]);
     }
 }

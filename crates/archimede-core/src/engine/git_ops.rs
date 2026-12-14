@@ -49,6 +49,9 @@ pub(crate) async fn execute(
             ensure_unlocked(ctx).await?;
             restore_stash(ctx, message).await
         }
+        StepAction::DockerBuild { .. } | StepAction::DockerPush { .. } => {
+            Err(OpError::new(codes::INTERNAL_PANIC).with_detail("step non git"))
+        }
     }
 }
 

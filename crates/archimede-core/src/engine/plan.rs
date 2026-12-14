@@ -6,6 +6,8 @@
 //! bloccato da un controllo. Lo stesso piano serve per l'anteprima nel dialog e, rifatto
 //! al momento della conferma, per creare gli step del job.
 
+use std::collections::HashMap;
+
 use rayon::prelude::*;
 
 use super::model::{
@@ -27,6 +29,10 @@ pub struct PlannedStep {
     pub action: StepAction,
     /// Dipende dallo step precedente dello stesso servizio.
     pub after_previous: bool,
+    /// Nome con cui altri step possono dipendere da questo (es. `build:<servizio>/<target>`).
+    pub key: Option<String>,
+    /// Step (per nome) da cui dipende, anche di altri servizi.
+    pub needs: Vec<String>,
 }
 
 /// Piano completo: anteprima e step per ogni servizio (nello stesso ordine).
@@ -36,9 +42,12 @@ pub struct PlannedJob {
     pub plan: JobPlan,
     /// Step per servizio (vuoto se il servizio non viene eseguito).
     pub steps: Vec<Vec<PlannedStep>>,
+    /// Nomi degli step dei servizi che non verranno eseguiti (bloccati, saltati), con
+    /// l'indice del servizio: chi ne dipende viene saltato.
+    pub provides: HashMap<String, usize>,
 }
 
-fn check(id: &str, status: CheckStatus, message: impl Into<String>) -> PreflightCheck {
+pub(crate) fn check(id: &str, status: CheckStatus, message: impl Into<String>) -> PreflightCheck {
     PreflightCheck {
         id: id.to_owned(),
         status,
@@ -46,13 +55,13 @@ fn check(id: &str, status: CheckStatus, message: impl Into<String>) -> Preflight
     }
 }
 
-struct ServiceDraft {
-    plan: ServicePlan,
-    steps: Vec<PlannedStep>,
+pub(crate) struct ServiceDraft {
+    pub plan: ServicePlan,
+    pub steps: Vec<PlannedStep>,
 }
 
 impl ServiceDraft {
-    fn new(service: &ServiceRef) -> Self {
+    pub(crate) fn new(service: &ServiceRef) -> Self {
         Self {
             plan: ServicePlan {
                 service: service.clone(),
@@ -60,6 +69,7 @@ impl ServiceDraft {
                 dirty: None,
                 will_stash: false,
                 checks: Vec::new(),
+                images: Vec::new(),
                 outcome: PlannedOutcome::Noop {
                     reason: String::new(),
                 },
@@ -68,18 +78,18 @@ impl ServiceDraft {
         }
     }
 
-    fn check(&mut self, id: &str, status: CheckStatus, message: impl Into<String>) {
+    pub(crate) fn check(&mut self, id: &str, status: CheckStatus, message: impl Into<String>) {
         self.plan.checks.push(check(id, status, message));
     }
 
-    fn fail(mut self, id: &str, error: OpError) -> Self {
+    pub(crate) fn fail(mut self, id: &str, error: OpError) -> Self {
         self.check(id, CheckStatus::Fail, error.message.clone());
         self.plan.outcome = PlannedOutcome::Fail { error };
         self.steps.clear();
         self
     }
 
-    fn skip(mut self, reason: impl Into<String>) -> Self {
+    pub(crate) fn skip(mut self, reason: impl Into<String>) -> Self {
         self.plan.outcome = PlannedOutcome::Skip {
             reason: reason.into(),
         };
@@ -87,7 +97,7 @@ impl ServiceDraft {
         self
     }
 
-    fn noop(mut self, reason: impl Into<String>) -> Self {
+    pub(crate) fn noop(mut self, reason: impl Into<String>) -> Self {
         self.plan.outcome = PlannedOutcome::Noop {
             reason: reason.into(),
         };
@@ -95,7 +105,7 @@ impl ServiceDraft {
         self
     }
 
-    fn run(mut self, description: impl Into<String>, steps: Vec<PlannedStep>) -> Self {
+    pub(crate) fn run(mut self, description: impl Into<String>, steps: Vec<PlannedStep>) -> Self {
         self.plan.outcome = PlannedOutcome::Run {
             description: description.into(),
         };
@@ -238,6 +248,8 @@ fn plan_fetch(service: &ServiceRef, git: Result<&GitCli, &OpError>) -> ServiceDr
             label: "Fetch".into(),
             action: StepAction::GitFetch,
             after_previous: false,
+            key: None,
+            needs: Vec::new(),
         }],
     )
 }
@@ -282,6 +294,8 @@ fn plan_pull(
             label: "Pull (fast-forward)".into(),
             action: StepAction::GitPull,
             after_previous: false,
+            key: None,
+            needs: Vec::new(),
         }],
     )
 }
@@ -382,6 +396,8 @@ fn plan_switch(
                 stash: stash.then(|| stash_message(job_id)),
             },
             after_previous: false,
+            key: None,
+            needs: Vec::new(),
         }],
     )
 }
@@ -439,6 +455,8 @@ fn plan_rollback(
                         stash: None,
                     },
                     after_previous: false,
+                    key: None,
+                    needs: Vec::new(),
                 });
             }
             None => draft.check("branch", CheckStatus::Pass, "già sul branch di partenza"),
@@ -460,6 +478,8 @@ fn plan_rollback(
                 message: message.clone(),
             },
             after_previous,
+            key: None,
+            needs: Vec::new(),
         });
     }
     if steps.is_empty() {
@@ -501,9 +521,35 @@ pub fn plan_operation(
                 targets.iter().find(|t| t.service_id == service.id),
                 true,
             ),
+            Operation::Docker { .. } => {
+                ServiceDraft::new(service).noop("pianificato dal preflight Docker")
+            }
         })
         .collect();
+    assemble(
+        operation,
+        title,
+        policy,
+        drafts,
+        Vec::new(),
+        Vec::new(),
+        HashMap::new(),
+        None,
+    )
+}
 
+/// Piano finale dalle bozze dei servizi: conteggi, motivo del blocco, anteprima.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn assemble(
+    operation: &Operation,
+    title: String,
+    policy: ExecutionPolicy,
+    drafts: Vec<ServiceDraft>,
+    checks: Vec<PreflightCheck>,
+    warnings: Vec<String>,
+    provides: HashMap<String, usize>,
+    global_block: Option<String>,
+) -> PlannedJob {
     let runnable = drafts
         .iter()
         .filter(|d| matches!(d.plan.outcome, PlannedOutcome::Run { .. }))
@@ -521,7 +567,9 @@ pub fn plan_operation(
     ) && drafts.iter().any(|d| {
         matches!(&d.plan.outcome, PlannedOutcome::Fail { error } if error.code == codes::GIT_BRANCH_NOT_FOUND)
     });
-    let blocked = if abort_missing {
+    let blocked = if let Some(reason) = global_block {
+        Some(reason)
+    } else if abort_missing {
         Some("il branch non esiste in tutti i servizi e la politica è «annulla tutto»".to_owned())
     } else if failing > 0 && policy != ExecutionPolicy::ContinueOnError {
         Some(format!(
@@ -543,9 +591,12 @@ pub fn plan_operation(
             title,
             policy,
             services: plans,
+            checks,
+            warnings,
             runnable: u32::try_from(runnable).unwrap_or(u32::MAX),
             blocked,
         },
         steps,
+        provides,
     }
 }

@@ -113,5 +113,5 @@ save DOCKER_DAEMON_UNAVAILABLE__push push env DOCKER_HOST=npipe:////./pipe/archi
   docker push "$REG/archimede-fx/ok:test"
 
 docker rm -f arch-fx-registry arch-fx-fake >/dev/null 2>&1
-docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E 'archimede-fx' | xargs -r docker rmi -f >/dev/null 2>&1
+docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E 'archimede-fx|^127\.0\.0\.1:580[12]/' | xargs -r docker rmi -f >/dev/null 2>&1
 rm -rf "$W"

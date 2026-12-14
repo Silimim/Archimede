@@ -69,6 +69,11 @@ static STEP_HEADER: LazyLock<Regex> = LazyLock::new(|| {
 static STEP_ERROR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^#(\d+) ERROR: (.*)$").unwrap_or_else(|_| unreachable!("regex valida"))
 });
+/// Riepilogo finale di BuildKit: ` > [4/5] RUN npm ci:` (resta nelle ultime righe anche
+/// quando l'intestazione `#N [...]` è uscita dalla coda dell'output).
+static SUMMARY_HEADER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*> (\[[^\]]+\].*):$").unwrap_or_else(|_| unreachable!("regex valida"))
+});
 static FILE_LINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^([^\s:][^\s]*?):(\d+)$").unwrap_or_else(|_| unreachable!("regex valida"))
 });
@@ -113,6 +118,12 @@ pub fn parse_buildkit(lines: &[String]) -> BuildFailure {
             .iter()
             .find(|(n, _)| *n == step)
             .map(|(_, h)| h.clone());
+    }
+    if failure.header.is_none() {
+        failure.header = lines
+            .iter()
+            .find_map(|l| SUMMARY_HEADER.captures(l.trim_end()))
+            .map(|c| c[1].trim().to_owned());
     }
     // Riquadro del sorgente: una riga `Dockerfile:14` seguita da `--------------------`.
     for (i, line) in lines.iter().enumerate() {
@@ -442,6 +453,27 @@ fn parse_go_duration(text: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn header_from_the_final_summary_when_the_tail_is_short() {
+        let lines: Vec<String> = [
+            "#7 ERROR: process \"/bin/sh -c exit 3\" did not complete successfully: exit code: 3",
+            "------",
+            " > [4/5] RUN echo compila && exit 3:",
+            "------",
+            "Dockerfile:4",
+            "--------------------",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let failure = super::parse_buildkit(&lines);
+        assert_eq!(
+            failure.step_label().as_deref(),
+            Some("#7 [4/5] RUN echo compila && exit 3")
+        );
+        assert_eq!(failure.line, Some(4));
+    }
+
     use super::*;
 
     fn lines(text: &str) -> Vec<String> {

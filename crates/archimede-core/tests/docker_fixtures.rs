@@ -85,6 +85,7 @@ fn every_docker_code_has_a_fixture() {
     let skip = [
         // Controlli del preflight: non nascono dall'output della CLI.
         codes::DOCKER_REGISTRY_NOT_CONFIGURED,
+        codes::DOCKER_NAME_INVALID,
     ];
     for spec in TAXONOMY.iter().filter(|s| {
         matches!(

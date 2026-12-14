@@ -72,6 +72,7 @@ pub mod codes {
     pub const DOCKER_BUILDX_MISSING: &str = "DOCKER_BUILDX_MISSING";
     pub const DOCKER_DOCKERFILE_NOT_FOUND: &str = "DOCKER_DOCKERFILE_NOT_FOUND";
     pub const DOCKER_DOCKERFILE_INVALID: &str = "DOCKER_DOCKERFILE_INVALID";
+    pub const DOCKER_NAME_INVALID: &str = "DOCKER_NAME_INVALID";
     pub const DOCKER_BUILD_STEP_FAILED: &str = "DOCKER_BUILD_STEP_FAILED";
     pub const DOCKER_BUILD_BASE_IMAGE_PULL: &str = "DOCKER_BUILD_BASE_IMAGE_PULL";
     pub const DOCKER_BUILD_OOM: &str = "DOCKER_BUILD_OOM";
@@ -316,6 +317,13 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         false,
         "il Dockerfile contiene un errore di sintassi",
         "Correggi l'istruzione alla riga indicata nel report e ripeti la build.",
+    ),
+    spec(
+        DOCKER_NAME_INVALID,
+        C::DockerBuild,
+        false,
+        "nome dell'immagine, tag o build arg non validi",
+        "Correggi il nome in «Configura Docker…» o in archimede.toml: minuscole, cifre e separatori `._-/`, tag fino a 128 caratteri.",
     ),
     spec(
         DOCKER_BUILD_STEP_FAILED,

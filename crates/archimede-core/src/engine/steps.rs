@@ -40,6 +40,19 @@ pub enum SwitchMode {
     },
 }
 
+/// Build arg di uno step di build. Il valore dei segreti non è mai qui: viene letto
+/// dal keyring al momento dell'esecuzione (o ereditato dall'ambiente).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepBuildArg {
+    /// Nome.
+    pub name: String,
+    /// Valore in chiaro (assente: segreto o ereditato dall'ambiente).
+    pub value: Option<String>,
+    /// Segreto.
+    pub secret: bool,
+}
+
 /// Cosa fa uno step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -66,12 +79,51 @@ pub enum StepAction {
         /// Messaggio dello stash.
         message: String,
     },
+    /// `docker buildx build` di un target.
+    DockerBuild {
+        /// Progetto (chiave dei segreti nel keyring).
+        project_id: String,
+        /// Target.
+        target: String,
+        /// Dockerfile, relativo al repository.
+        dockerfile: String,
+        /// Contesto, relativo al repository.
+        context: String,
+        /// Riferimenti completi da produrre (`-t`).
+        references: Vec<String>,
+        /// Piattaforme.
+        platforms: Vec<String>,
+        /// Build arg.
+        build_args: Vec<StepBuildArg>,
+    },
+    /// `docker push` dei riferimenti di un target.
+    DockerPush {
+        /// Target.
+        target: String,
+        /// Riferimenti completi da pubblicare.
+        references: Vec<String>,
+    },
 }
 
 impl StepAction {
     /// Risorsa usata.
     pub fn resource(&self) -> Resource {
-        Resource::Git
+        match self {
+            Self::DockerBuild { .. } => Resource::DockerBuild,
+            Self::DockerPush { .. } => Resource::DockerPush,
+            _ => Resource::Git,
+        }
+    }
+
+    /// Lo step modifica il repository (accesso esclusivo) o lo legge soltanto (build:
+    /// accesso condiviso con le altre build dello stesso repository). Il push non lo
+    /// tocca.
+    pub fn repo_access(&self) -> RepoAccess {
+        match self {
+            Self::DockerBuild { .. } => RepoAccess::Shared,
+            Self::DockerPush { .. } => RepoAccess::None,
+            _ => RepoAccess::Exclusive,
+        }
     }
 
     /// Tipo di errore aperto prodotto da un fallimento (§8.7).
@@ -81,6 +133,8 @@ impl StepAction {
             Self::GitPull => "git_pull",
             Self::GitSwitch { .. } => "git_branch",
             Self::GitRestoreStash { .. } => "git_stash",
+            Self::DockerBuild { .. } => "docker_build",
+            Self::DockerPush { .. } => "docker_push",
         }
     }
 
@@ -92,8 +146,21 @@ impl StepAction {
             Self::GitPull => &["git_fetch", "git_pull"],
             Self::GitSwitch { .. } => &["git_branch"],
             Self::GitRestoreStash { .. } => &["git_stash"],
+            Self::DockerBuild { .. } => &["docker_build"],
+            Self::DockerPush { .. } => &["docker_push"],
         }
     }
+}
+
+/// Accesso al repository richiesto da uno step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepoAccess {
+    /// Nessun altro step sullo stesso repository nel frattempo.
+    Exclusive,
+    /// Insieme ad altri step in sola lettura.
+    Shared,
+    /// Nessun vincolo.
+    None,
 }
 
 /// Uno step nel journal.
