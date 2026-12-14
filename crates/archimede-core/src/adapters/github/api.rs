@@ -56,9 +56,16 @@ pub struct ApiStats {
     pub not_modified: u64,
 }
 
+/// Richieste massime per una lettura (la prima più al massimo 3 redirect dell'API).
+const MAX_API_REDIRECTS: usize = 4;
+
 /// Client GitHub autenticato.
 pub struct GithubApi {
     crab: Octocrab,
+    /// Host dell'API: i redirect si seguono solo verso questo host.
+    authority: Option<http::uri::Authority>,
+    /// Redirect permanenti già visti (repository rinominati): richiesta → destinazione.
+    moved: Mutex<HashMap<String, String>>,
     cache: Mutex<HashMap<String, Cached>>,
     rate: Mutex<Option<RateLimitInfo>>,
     tick: AtomicU64,
@@ -105,8 +112,15 @@ impl GithubApi {
         let crab = builder
             .build()
             .map_err(|e| OpError::new(codes::GH_UNKNOWN).with_detail(e.to_string()))?;
+        let authority = base_uri
+            .unwrap_or(GITHUB_API)
+            .parse::<http::Uri>()
+            .ok()
+            .and_then(|u| u.authority().cloned());
         Ok(Self {
             crab,
+            authority,
+            moved: Mutex::default(),
             cache: Mutex::default(),
             rate: Mutex::default(),
             tick: AtomicU64::new(0),
@@ -145,7 +159,7 @@ impl GithubApi {
         if let Some(cached) = &cached {
             headers.insert(IF_NONE_MATCH, cached.etag.clone());
         }
-        let (status, response_headers, body) = self.send(route, headers).await?;
+        let (status, response_headers, body) = self.send_api(route, headers).await?;
         let (bytes, modified): (Arc<[u8]>, bool) = if status == StatusCode::NOT_MODIFIED {
             self.not_modified.fetch_add(1, Ordering::Relaxed);
             match cached {
@@ -187,7 +201,7 @@ impl GithubApi {
         max_bytes: usize,
     ) -> Result<String, OpError> {
         let route = format!("/repos/{owner}/{repo}/actions/jobs/{job_id}/logs");
-        let (status, headers, body) = self.send(&route, HeaderMap::new()).await?;
+        let (status, headers, body) = self.send_api(&route, HeaderMap::new()).await?;
         let body = if status.is_redirection() {
             let location = headers
                 .get(LOCATION)
@@ -220,6 +234,65 @@ impl GithubApi {
             );
         }
         Ok(text)
+    }
+
+    /// Come [`Self::send`], ma segue i redirect dell'API verso lo stesso host (repository
+    /// rinominati o trasferiti: `301` verso `/repositories/{id}/…`), al massimo 3, con gli
+    /// stessi header (anche `If-None-Match`). Un redirect verso un altro host (es. lo storage
+    /// dei log) viene restituito al chiamante.
+    async fn send_api(
+        &self,
+        route: &str,
+        headers: HeaderMap,
+    ) -> Result<(StatusCode, HeaderMap, Vec<u8>), OpError> {
+        let known = lock(&self.moved).get(route).cloned();
+        let mut uri = known.clone().unwrap_or_else(|| route.to_owned());
+        let mut permanent = true;
+        for _ in 0..MAX_API_REDIRECTS {
+            let response = self.send(&uri, headers.clone()).await?;
+            let (status, response_headers, _) = &response;
+            let is_permanent = matches!(
+                *status,
+                StatusCode::MOVED_PERMANENTLY | StatusCode::PERMANENT_REDIRECT
+            );
+            if !is_permanent
+                && !matches!(*status, StatusCode::FOUND | StatusCode::TEMPORARY_REDIRECT)
+            {
+                if status.is_success() || *status == StatusCode::NOT_MODIFIED {
+                    if permanent && uri != route && known.as_deref() != Some(uri.as_str()) {
+                        // Le prossime richieste vanno direttamente alla destinazione.
+                        let mut moved = lock(&self.moved);
+                        if moved.len() >= MAX_CACHE_ENTRIES {
+                            moved.clear();
+                        }
+                        moved.insert(route.to_owned(), uri.clone());
+                    }
+                } else if known.is_some() {
+                    lock(&self.moved).remove(route);
+                }
+                return Ok(response);
+            }
+            permanent &= is_permanent;
+            match response_headers
+                .get(LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|location| self.same_api(location))
+            {
+                Some(next) => uri = next,
+                None => return Ok(response),
+            }
+        }
+        Err(OpError::new(codes::GH_UNKNOWN).with_detail("troppi redirect dall'API di GitHub"))
+    }
+
+    /// `Location` relativo o verso l'host dell'API, altrimenti `None`.
+    fn same_api(&self, location: &str) -> Option<String> {
+        if location.starts_with('/') {
+            return Some(location.to_owned());
+        }
+        let uri = location.parse::<http::Uri>().ok()?;
+        (uri.scheme_str() == Some("https") || uri.scheme_str() == Some("http")).then_some(())?;
+        (uri.authority()? == self.authority.as_ref()?).then(|| location.to_owned())
     }
 
     async fn send(

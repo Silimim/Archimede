@@ -134,6 +134,69 @@ async fn conditional_requests_reuse_the_cache() {
     );
 }
 
+/// Repository rinominato o trasferito: l'API risponde `301` verso `/repositories/{id}/…`.
+/// Il redirect si segue (con il token e l'ETag), ma solo verso lo stesso host.
+#[tokio::test]
+async fn moved_repositories_are_followed_on_the_same_host() {
+    let server = MockServer::start().await;
+    let moved = "/repositories/42/actions/runs";
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/old-name/actions/runs"))
+        .respond_with(ResponseTemplate::new(301).insert_header(
+            "location",
+            format!("{}{moved}?branch=main&per_page=30", server.uri()).as_str(),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(moved))
+        .and(header("if-none-match", ETAG))
+        .respond_with(ResponseTemplate::new(304).insert_header("etag", ETAG))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(moved))
+        .and(query_param("branch", "main"))
+        .respond_with(json(&fixture("runs-main-failure.json")).insert_header("etag", ETAG))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/elsewhere/pulls"))
+        .respond_with(
+            ResponseTemplate::new(301).insert_header("location", "https://example.invalid/pulls"),
+        )
+        .mount(&server)
+        .await;
+
+    let api = api(&server);
+    let route = "/repos/acme/old-name/actions/runs?branch=main&per_page=30";
+    let first = api.get_json::<RunsPage>(route).await.unwrap();
+    assert!(first.modified);
+    assert_eq!(first.value.workflow_runs.len(), 5);
+    let second = api.get_json::<RunsPage>(route).await.unwrap();
+    assert!(!second.modified, "l'ETag vale anche dopo il redirect");
+    assert_eq!(api.stats().not_modified, 1);
+
+    let requests = server.received_requests().await.unwrap();
+    let followed: Vec<&Request> = requests.iter().filter(|r| r.url.path() == moved).collect();
+    assert_eq!(followed.len(), 2);
+    assert!(followed[0].headers.get("authorization").is_some());
+    assert!(followed[1].headers.get("if-none-match").is_some());
+    // Il 301 è permanente: la seconda richiesta va direttamente alla nuova destinazione.
+    assert_eq!(requests_to(&requests, "/repos/acme/old-name"), 1);
+    assert_eq!(api.stats().requests, 3);
+
+    // Verso un altro host non si segue: resta un errore, nessuna richiesta fuori.
+    let err = api
+        .get_json::<serde_json::Value>("/repos/acme/elsewhere/pulls")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, codes::GH_UNKNOWN);
+    assert!(err.detail.unwrap_or_default().contains("301"));
+}
+
 #[tokio::test]
 async fn http_errors_are_classified() {
     let server = MockServer::start().await;
