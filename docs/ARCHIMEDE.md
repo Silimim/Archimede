@@ -848,10 +848,18 @@ gli eventuali stash nei repo (sempre espliciti).
 |---------|-----------|
 | Frame rate durante interazioni | 60 fps stabili (120 su schermi ad alta frequenza se il tier lo consente) |
 | CPU a riposo (finestra aperta, nessun job) | ~0% — nessun loop di animazione attivo inutilmente |
-| RAM a riposo | < 150 MB (app + webview) |
+| RAM a riposo | Processo Archimede (core Rust) < 60 MB privati; heap JS della UI < 40 MB. La webview si misura a parte (vedi sotto) |
 | Avvio a primo contenuto | < 1 s; albero progetti da cache SQLite, scansione in background |
 | Log streaming | 10.000 righe/s senza perdita di frame (lista virtualizzata, batch) |
 | Nodi sul canvas | 300 bolle a 60 fps nel tier Bilanciato |
+
+**Come si misura la RAM.** Il budget riguarda ciò che l'app controlla: la memoria privata
+del solo processo `archimede` (core Rust, cache, watcher) e l'heap JavaScript della pagina.
+I processi della webview (WebView2 su Windows: renderer, GPU, rete; WebKitGTK su Linux)
+sono condivisi con il runtime del sistema e dipendono dal driver grafico: su Windows 11
+valgono da soli ~250–300 MB privati (di cui il processo GPU 180–220 MB), uguali in tier
+Alto e Prestazioni. Si riportano come riferimento ma non fanno parte del budget: il vecchio
+obiettivo "< 150 MB app + webview" non era raggiungibile con nessuna webview di sistema.
 
 ### 12.3 Glass a livelli (tier)
 
