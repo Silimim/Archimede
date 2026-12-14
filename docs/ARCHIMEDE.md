@@ -642,8 +642,8 @@ Non eseguire push, non modificare la configurazione git, non toccare file fuori 
 - **Analisi**: `--mode plan` con *deny* su `write_file(*)` e `command(*)`; il report e il log dello
   step fallito sono copiati in `<runs>/<jobId>/ai/` e letti da lì (`--add-dir`). Prima e dopo,
   Archimede confronta HEAD, stato e diff del repository: se qualcosa è cambiato lo segnala.
-- **Fix**: `--mode accept-edits` con *deny* su ogni comando `git` e sulle scritture in `.git/`; le
-  modifiche avvengono **solo sul branch di fix** `archimede/fix-<jobId>`, creato dal branch
+- **Fix**: `--mode accept-edits`, scritture consentite solo nei repository, *deny* su `.git/` e su
+  ogni comando (con l'opzione avanzata solo sui comandi `git`); le modifiche avvengono **solo sul branch di fix** `archimede/fix-<jobId>`, creato dal branch
   corrente. A fine sessione Archimede le committa sul branch (`commit --no-verify`, autore
   «Archimede (AI)»): il diff mostrato è `base..branch` e scartare non lascia residui. Un fix senza
   modifiche si annulla da solo.
