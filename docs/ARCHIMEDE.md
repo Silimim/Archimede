@@ -217,6 +217,13 @@ progetto o nel repo può definire nome, registry, tag e target Docker. Precedenz
 [project]
 name = "Shop"
 registry = "ghcr.io/acme"
+tag_latest = true                  # oltre a <branch>-<sha7> (D2)
+tags = ["stable"]                  # tag aggiuntivi
+platforms = ["linux/amd64"]
+secret_build_args = ["NPM_TOKEN"]  # valore dal keyring di sistema o dall'ambiente
+
+[project.build_args]
+NODE_ENV = "production"
 
 [service.api]
 dockerfile = "Dockerfile"
@@ -224,6 +231,12 @@ context = "."
 image = "shop-api"
 platforms = ["linux/amd64"]
 ```
+
+Le stesse impostazioni Docker (registry, `latest`, tag, piattaforme, build arg, nome delle
+immagini per target) si modificano da **Configura Docker…** nel menu del progetto; vengono
+salvate nel DB (migrazione `0004_docker`) tranne i valori dei build arg segreti, che vanno
+solo nel keyring di sistema (chiave `docker-build-arg:<progetto>:<NOME>`). Un campo lasciato
+vuoto nella UI eredita da `archimede.toml` e poi dal rilevamento automatico.
 
 ---
 
@@ -347,6 +360,11 @@ merge automatici.
   CPU/RAM; gli step in attesa sono visibili come "in coda".
 - Se nel progetto esiste un compose con dipendenze di build (`depends_on` / immagini base
   costruite in locale), l'ordine viene rispettato (DAG); altrimenti tutto in parallelo.
+- Implementazione (Fase 4): build con `--load` (l'immagine resta nel daemon per il push e
+  per le build che ne dipendono); i build arg segreti arrivano a docker come variabili
+  d'ambiente del processo (`--build-arg NOME` senza valore), mai negli argomenti, e sono
+  oscurati nei log. Gli errori BuildKit indicano lo step (`[stage n/m] RUN …`) e la riga del
+  Dockerfile; se il daemon non risponde o manca buildx l'operazione è bloccata dal preflight.
 
 ### 7.4 Docker push
 
@@ -356,6 +374,8 @@ merge automatici.
 - **Build & Push**: il push di un servizio parte appena la sua build termina con successo
   (pipeline per servizio), senza aspettare gli altri. I servizi con build fallita non vengono
   pushati e il report lo indica.
+- Lo step di push saltato indica quale build non è riuscita; "Riprova solo i falliti"
+  riesegue i build falliti e i push rimasti bloccati da loro.
 
 ### 7.5 Politiche di esecuzione multi-servizio
 
@@ -907,8 +927,8 @@ Da chiudere all'inizio della fase indicata:
 
 | # | Decisione | Fase | Proposta |
 |---|-----------|------|----------|
-| D1 | Registry di default | 4 | Nessun default globale: impostato per progetto (es. `ghcr.io/<utente>`) |
-| D2 | Strategia di tag di default | 4 | `<branch>-<sha7>` + `latest` opzionale |
+| D1 | Registry di default | 4 | **Decisa**: nessun default globale, impostato per progetto (UI o `archimede.toml`) |
+| D2 | Strategia di tag di default | 4 | **Decisa**: `<branch-normalizzato>-<sha7>` + `latest` opzionale (spento di default) |
 | D3 | Distribuzioni Linux di riferimento | 7 | Ubuntu 24.04 LTS e Fedora ultima |
 | D4 | Licenza e repository (pubblico/privato) | 0 | Da decidere |
 | D5 | Lingua dell'interfaccia | 2 | Italiano + inglese con i18n fin dall'inizio |

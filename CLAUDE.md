@@ -30,8 +30,20 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
   risorsa, retry, politiche, rollback e isolamento dei panic (`runner`). `Engine` è la
   facciata: `plan`/`start`/`cancel`, log in diretta, report, errori aperti; i servizi li
   risolve il `Workspace` (`ServiceResolver`), che a sua volta colora le bolle con
-  l'overlay delle operazioni (`set_operations`). Docker e AI (Fasi 4–5) si aggiungono come
-  nuove `Resource`/operazioni senza toccare lo scheduler.
+  l'overlay delle operazioni (`set_operations`). L'AI (Fase 5) si aggiungerà come nuova
+  `Resource`/operazione senza toccare lo scheduler.
+  Fase 4 (Docker): `adapters/docker` (bollard solo in lettura: daemon, immagini locali,
+  spazio; CLI `docker`/buildx per le azioni; `reference` per nomi e tag D2, `credentials`
+  controlla la presenza delle credenziali nel docker config senza leggerne i valori,
+  `settings` precedenza UI > `archimede.toml` > automatico e segreti nel keyring via
+  `SecretStore`, `dag` dipendenze tra immagini da compose e `FROM`), `errors/docker.rs`
+  (parser BuildKit/registry con fixture reali in `tests/fixtures/docker`, rigenerabili con
+  `genera.sh`), impostazioni per progetto nella migrazione `0004_docker`
+  (`Workspace::docker_config`/`set_docker_settings`), `engine/docker_plan.rs` (preflight
+  §8.2 e piano: build e push come step distinti, il push dipende dalla sua build, le build
+  dalle immagini da cui partono) e `engine/docker_ops.rs` (argomenti di `buildx build` e
+  `push`; i build arg segreti passano come variabili d'ambiente del processo, mai negli
+  argomenti, e sono oscurati nei log). Lock del repository: git esclusivo, build condiviso.
 - `crates/archimede-app` — shell Tauri 2: comandi IPC in `src/commands.rs` (tra cui job,
   log in streaming su `tauri::ipc::Channel` a lotti di ~50 ms, report), eventi verso la UI
   in `src/events.rs` (`tree_changed`, `node_health_changed`, `job_updated`,
@@ -56,7 +68,10 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
     viewer (deduplica storico/diretta, capacità limitata, filtro).
   - `components/` — finestra (§6.1): barra, inspector, dock delle operazioni con log
     virtualizzato (`OperationsDock`, `LogViewer`), dialog (organizzazione, operazioni git
-    con anteprima del preflight, report degli errori), palette, onboarding.
+    con anteprima del preflight, build/push Docker con immagini e tag prodotti
+    `DockerOperationDialog`, configurazione Docker del progetto `DockerConfigDialog`,
+    report degli errori), palette, onboarding.
+  - `docker.ts` — richieste Docker, chiamate di configurazione e funzioni pure dei dialog.
   - `i18n/` — `it.ts` definisce le chiavi, `en.ts` è parziale (ricade sull'italiano).
   - `demo.ts` — dati di esempio per `npm run dev:ui` (senza IPC) e stress test a 300 bolle.
 - `package.json` sta alla radice (così la CLI di Tauri trova sia `ui/` sia il crate app).
@@ -101,6 +116,11 @@ npm run format           # Prettier + cargo fmt
   stabile in `errors` (con fallback `*_UNKNOWN`), mai stringhe libere verso la UI. I processi
   si avviano solo tramite `process` (programma + argomenti, `--` prima di nomi forniti
   dall'utente); i test di scenario git usano repository temporanei (`tests/engine.rs`).
+- Docker: i test con un daemon reale (`tests/docker_engine.rs`, `registry:2` locale su una
+  porta fissa 5800–5999, perché Docker Desktop non raggiunge le porte effimere) girano solo
+  con `ARCHIMEDE_DOCKER_TESTS=1` (attivo nella CI Linux). Mai build o push di progetti reali
+  nei test: progetti temporanei e registry locale. Lo stato di Docker nella UI si rilegge
+  all'avvio, al ritorno del focus (al massimo ogni 20 s) e a fine job Docker: niente polling.
 - UI: stili solo da CSS o direttive `style:` (la CSP di produzione vieta stili inline
   generati e URL `blob:`; le texture sono `data:`). Servizi nella UI con chiave
   `serviceKey(id)` (`svc:` + id): un progetto `auto_single` ha lo stesso id del suo servizio;
