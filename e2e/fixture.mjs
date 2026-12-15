@@ -5,13 +5,14 @@
 //              fetch funzionante) e blog (remote inesistente: il fetch fallisce)
 // - remotes/   repository bare usati come origin
 // - bin/       `agy` finto (crates/archimede-core/tests/fixtures/ai/fake-agy.mjs),
-//              messo in testa al PATH dell'app
+//              messo in testa al PATH dell'app; su Windows un .exe che avvia lo script
+//              (crates/archimede-core/examples/fake_agy.rs)
 //
 // I comandi git sono programma + argomenti, con configurazione isolata da quella
 // dell'utente.
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +27,19 @@ export const FAKE_AGY = join(
   'ai',
   'fake-agy.mjs',
 );
+
+/** Windows: compila crates/archimede-core/examples/fake_agy.rs e ne restituisce il percorso. */
+function fakeAgyExe() {
+  const build = spawnSync(
+    'cargo',
+    ['build', '--quiet', '-p', 'archimede-core', '--example', 'fake_agy'],
+    { cwd: ROOT, stdio: 'inherit' },
+  );
+  if (build.status !== 0) {
+    throw new Error('build di fake_agy fallita');
+  }
+  return join(ROOT, 'target', 'debug', 'examples', 'fake_agy.exe');
+}
 
 function git(cwd, args, env) {
   const out = spawnSync(
@@ -99,7 +113,8 @@ export function prepareFixture() {
   const bin = join(base, 'bin');
   mkdirSync(bin, { recursive: true });
   if (process.platform === 'win32') {
-    writeFileSync(join(bin, 'agy.cmd'), `@node "${FAKE_AGY}" %*\r\n`);
+    // Un .exe come l'agy reale: a uno script .cmd Rust non passa il JSON di --settings.
+    copyFileSync(fakeAgyExe(), join(bin, 'agy.exe'));
   } else {
     const shim = join(bin, 'agy');
     writeFileSync(shim, `#!/bin/sh\nexec node "${FAKE_AGY}" "$@"\n`);

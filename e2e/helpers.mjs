@@ -30,7 +30,8 @@ export async function button(text, scope) {
  */
 export async function ready() {
   const intro = dialog('Benvenuto in Archimede');
-  const anyBubble = $('button.bubble');
+  // Le bolle sono più d'una: senza `strict: false` WebdriverIO rifiuta il selettore.
+  const anyBubble = $('button.bubble', { strict: false });
   await browser.waitUntil(
     async () => (await intro.isDisplayed()) || (await anyBubble.isDisplayed()),
     {
@@ -69,8 +70,13 @@ export function menuItem(menuEl, label) {
 export async function openMenu(name) {
   const el = bubble(name);
   await el.waitForDisplayed();
-  await el.click({ button: 'right' });
   const m = menu(name);
+  // Con msedgedriver il primo clic destro dopo un menu aperto da tastiera arriva alla pagina
+  // ma il menu non compare (a mano, nello stesso Chromium, sì): si riprova una volta.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await el.click({ button: 'right' });
+    if (await m.waitForDisplayed({ timeout: 3000 }).catch(() => false)) break;
+  }
   await m.waitForDisplayed();
   return m;
 }

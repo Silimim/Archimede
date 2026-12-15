@@ -128,10 +128,19 @@ export const config = {
       if (process.env.E2E_DRIVER_LOG) native = verboseDriver(native, process.env.E2E_DRIVER_LOG);
       args.push('--native-driver', native);
     }
+    // Cartella temporanea del driver: msedgedriver vi crea la cartella dati di WebView2 e vi
+    // cerca DevToolsActivePort. Sui runner di GitHub quella predefinita è risultata
+    // C:\Windows\SystemTemp, dove il file non compare mai ("session not created").
+    const extra = { ...fixture.env };
+    if (WIN) {
+      const temp = join(fixture.base, 'driver-tmp');
+      mkdirSync(temp, { recursive: true });
+      Object.assign(extra, { TMP: temp, TEMP: temp });
+    }
     stopping = false;
     driver = spawn(program, args, {
       stdio: [null, process.stdout, process.stderr],
-      env: appEnv(fixture.env),
+      env: appEnv(extra),
     });
     driver.on('error', (error) => {
       console.error('tauri-driver non avviabile:', error);
@@ -144,6 +153,20 @@ export const config = {
       }
     });
     await waitForPort(PORT, 15000);
+  },
+
+  // Schermata di ogni test fallito in <fixture>/screenshots (caricata dalla CI con i log).
+  async afterTest(test, _context, { passed }) {
+    if (passed) return;
+    const fixture = JSON.parse(process.env.E2E_FIXTURE);
+    const dir = join(fixture.base, 'screenshots');
+    mkdirSync(dir, { recursive: true });
+    const name = `${test.parent} - ${test.title}`.replace(/[^\w-]+/g, '_').slice(0, 120);
+    try {
+      await globalThis.browser.saveScreenshot(join(dir, `${name}.png`));
+    } catch (error) {
+      console.error('[e2e] schermata non salvata:', error.message);
+    }
   },
 
   afterSession() {

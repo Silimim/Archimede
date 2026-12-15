@@ -18,7 +18,12 @@ describe('Introduzione', () => {
 
     await (await button('Avanti', intro)).click();
     await expect(intro).toHaveText(expect.stringContaining('Trovati 2 progetti con 3 servizi'));
-    await expect(intro.$('ul.preview')).toHaveText(expect.stringContaining('negozio'));
+    // Anche i nomi dei progetti sono troncati con ellissi: WebKitWebDriver non li conta come
+    // testo visibile, quindi anche qui si legge il DOM.
+    const preview = intro.$('ul.preview');
+    await browser.waitUntil(async () => /negozio/.test(await preview.getProperty('textContent')), {
+      timeoutMsg: 'il progetto «negozio» non compare nell’anteprima',
+    });
 
     await (await button('Avanti', intro)).click();
     // Strumenti: git c'è sempre, agy è quello finto messo nel PATH.
