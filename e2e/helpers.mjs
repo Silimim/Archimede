@@ -75,22 +75,6 @@ export async function openMenu(name) {
   return m;
 }
 
-/**
- * Il selettore nativo delle cartelle non si pilota con WebDriver: si intercetta soltanto
- * la chiamata `pick_root_folder` e si risponde con `path`. Il resto (aggiunta della
- * radice, scansione) passa dal core reale.
- */
-export async function stubFolderPicker(path) {
-  await browser.execute((picked) => {
-    const internals = window.__TAURI_INTERNALS__;
-    if (internals.__e2ePicker) return;
-    const original = internals.invoke.bind(internals);
-    internals.invoke = (cmd, args, options) =>
-      cmd === 'pick_root_folder' ? Promise.resolve(picked) : original(cmd, args, options);
-    internals.__e2ePicker = true;
-  }, path);
-}
-
 /** Espande il pannello operazioni se è chiuso. */
 export async function openDock() {
   const toggle = $('button[aria-controls="dock-panel"]');

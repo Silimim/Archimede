@@ -201,8 +201,18 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
     let isolated =
         std::env::var_os(archimede_core::paths::HOME_ENV_VAR).is_some_and(|v| !v.is_empty());
+    let driven = driven_by_webdriver();
+    if driven {
+        for name in [
+            "WEBVIEW2_USER_DATA_FOLDER",
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        ] {
+            let value = std::env::var(name).unwrap_or_default();
+            tracing::info!(name, value, "webview pilotata da WebDriver");
+        }
+    }
     if isolated
-        && !driven_by_webdriver()
+        && !driven
         && let Ok(paths) = archimede_core::AppPaths::resolve()
     {
         window = window.data_directory(paths.data_dir().join("webview"));

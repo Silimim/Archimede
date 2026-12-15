@@ -120,6 +120,8 @@ export function prepareFixture() {
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: gitConfig,
       FAKE_AGY_SCENARIO: 'analyze',
+      // Il dialog nativo «Aggiungi cartella…» restituisce questa (solo build di debug).
+      ARCHIMEDE_E2E_PICK_FOLDER: ws,
     },
   };
 }

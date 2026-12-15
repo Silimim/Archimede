@@ -130,6 +130,11 @@ pub async fn list_roots(state: State<'_, CoreState>) -> Result<Vec<WorkspaceRoot
 /// se l'utente annulla). Non aggiunge nulla: la UI chiama poi `add_root`.
 #[tauri::command]
 pub async fn pick_root_folder(app: AppHandle) -> Result<Option<String>, CommandError> {
+    // E2E: il dialog nativo non è pilotabile via WebDriver; solo nelle build di debug.
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("ARCHIMEDE_E2E_PICK_FOLDER").filter(|v| !v.is_empty()) {
+        return Ok(Some(std::path::PathBuf::from(path).display().to_string()));
+    }
     let picked = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()

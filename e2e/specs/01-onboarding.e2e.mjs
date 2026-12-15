@@ -1,14 +1,5 @@
 // Introduzione al primo avvio: cartella radice, progetti rilevati, strumenti.
-import {
-  $,
-  browser,
-  bubble,
-  button,
-  dialog,
-  expect,
-  fixture,
-  stubFolderPicker,
-} from '../helpers.mjs';
+import { $, browser, bubble, button, dialog, expect } from '../helpers.mjs';
 
 describe('Introduzione', () => {
   it('al primo avvio guida da cartella radice a costellazione', async () => {
@@ -18,7 +9,6 @@ describe('Introduzione', () => {
 
     // Avanti è disabilitato finché non c'è una cartella.
     await expect(await button('Avanti', intro)).toBeDisabled();
-    await stubFolderPicker(fixture().workspace);
     await (await button('Aggiungi cartella…', intro)).click();
     await expect(intro.$('ul.roots')).toHaveText(expect.stringContaining('ws'));
 

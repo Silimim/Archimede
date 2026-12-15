@@ -8,6 +8,7 @@
 // l'introduzione, le altre ripartono dallo stato che lascia.
 
 import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -47,10 +48,26 @@ function waitForPort(port, timeoutMs) {
   });
 }
 
+/**
+ * CI: msedgedriver con log dettagliato (tauri-driver non gli passa argomenti, quindi lo si
+ * avvolge in uno script). Ogni sessione aggiunge al file indicato.
+ */
+function verboseDriver(native, logFile) {
+  mkdirSync(dirname(logFile), { recursive: true });
+  const wrapper = join(ROOT, 'target', 'e2e', 'msedgedriver-verbose.cmd');
+  mkdirSync(dirname(wrapper), { recursive: true });
+  writeFileSync(wrapper, `@"${native}" --verbose --append-log --log-path="${logFile}" %*\r\n`);
+  return wrapper;
+}
+
 function stopDriver() {
   stopping = true;
   driver?.kill();
   driver = undefined;
+  // Lo script lascerebbe msedgedriver orfano sulla porta nativa: in CI lo si chiude.
+  if (WIN && process.env.E2E_DRIVER_LOG) {
+    spawnSync('taskkill', ['/F', '/T', '/IM', 'msedgedriver.exe'], { stdio: 'ignore' });
+  }
 }
 
 export const config = {
@@ -67,6 +84,8 @@ export const config = {
   capabilities: [
     {
       maxInstances: 1,
+      // tauri-driver parla solo WebDriver classico (niente BiDi/webSocketUrl).
+      'wdio:enforceWebDriverClassic': true,
       'tauri:options': { application: APP },
     },
   ],
@@ -105,7 +124,9 @@ export const config = {
     if (WIN) {
       // msedgedriver della stessa versione di WebView2 (scripts/msedgedriver.mjs).
       const { ensureMsedgedriver } = await import('../scripts/msedgedriver.mjs');
-      args.push('--native-driver', process.env.E2E_MSEDGEDRIVER ?? (await ensureMsedgedriver()));
+      let native = process.env.E2E_MSEDGEDRIVER ?? (await ensureMsedgedriver());
+      if (process.env.E2E_DRIVER_LOG) native = verboseDriver(native, process.env.E2E_DRIVER_LOG);
+      args.push('--native-driver', native);
     }
     stopping = false;
     driver = spawn(program, args, {
