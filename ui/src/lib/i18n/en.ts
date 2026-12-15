@@ -159,6 +159,7 @@ export const en: Record<MessageKey, string> = {
 
   'action.switchBranch': 'Switch branch…',
   'action.pull': 'Fetch / Pull (fast-forward only)',
+  'action.gitPush': 'Git push commits',
   'action.dockerBuild': 'Docker build',
   'action.dockerPush': 'Docker push',
   'action.dockerBuildPush': 'Docker build & push',
@@ -357,6 +358,11 @@ export const en: Record<MessageKey, string> = {
 
   'gitDialog.switchTitle': 'Switch branch',
   'gitDialog.syncTitle': 'Fetch / Pull',
+  'gitDialog.pushTitle': 'Git push',
+  'gitDialog.pushHint':
+    'Publishes the local commits of the current branch to its upstream. Never forced: if the remote has commits you do not have, the push is rejected and nothing changes. Uncommitted changes stay local.',
+  'gitDialog.setUpstream':
+    'For branches without an upstream: publish them to “origin” and set the upstream',
   'gitDialog.branch': 'Target branch',
   'gitDialog.branchPlaceholder': 'e.g. develop',
   'gitDialog.availability': 'in {count} of {total} services',
@@ -371,6 +377,14 @@ export const en: Record<MessageKey, string> = {
   'gitDialog.dirtyBlock': 'Block the service',
   'gitDialog.dirtyStash': 'Automatic stash (restorable)',
   'gitDialog.dirtySkip': 'Skip the service',
+  'gitDialog.dirtyStashPull': 'Stash, pull and restore the changes',
+  'gitDialog.dirtyProceed': 'Proceed anyway (git stops if it would overwrite them)',
+  'gitDialog.dirtyHintBlock': 'A service with uncommitted changes is not touched.',
+  'gitDialog.dirtyHintStash':
+    'The changes are set aside, the pull runs and then the changes are put back. If they cannot be reapplied without conflicts, the stash is kept and you can restore it from the report.',
+  'gitDialog.dirtyHintProceed':
+    'The pull runs with the changes in place: if it would overwrite a modified file, git stops without touching anything.',
+  'gitDialog.dirtyHintSkip': 'A service with uncommitted changes is skipped.',
   'gitDialog.operation': 'Operation',
   'gitDialog.fetch': 'Fetch only (no changes to files)',
   'gitDialog.pull': 'Fast-forward pull only (never automatic merges)',

@@ -16,6 +16,7 @@ import type { IconName } from '../glass/icons';
 export type ActionId =
   | 'switchBranch'
   | 'pull'
+  | 'gitPush'
   | 'dockerBuild'
   | 'dockerPush'
   | 'dockerBuildPush'
@@ -139,6 +140,14 @@ const DEFINITIONS: readonly Definition[] = [
     icon: 'pull',
     levels: ALL,
     label: () => 'action.pull',
+    check: (_r, ctx) => gitReason(ctx),
+  },
+  {
+    id: 'gitPush',
+    section: 'git',
+    icon: 'push',
+    levels: ALL,
+    label: () => 'action.gitPush',
     check: (_r, ctx) => gitReason(ctx),
   },
   {
@@ -370,7 +379,7 @@ export const IMMEDIATE: ReadonlySet<ActionId> = new Set([
 ]);
 
 /** Azioni con il dialog delle operazioni git (anteprima e conferma). */
-export const GIT_DIALOG: ReadonlySet<ActionId> = new Set(['switchBranch', 'pull']);
+export const GIT_DIALOG: ReadonlySet<ActionId> = new Set(['switchBranch', 'pull', 'gitPush']);
 
 /** Azioni con il dialog delle operazioni Docker (immagini, tag e preflight). */
 export const DOCKER_DIALOG: ReadonlySet<ActionId> = new Set([

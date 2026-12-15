@@ -158,6 +158,7 @@ export const it = {
 
   'action.switchBranch': 'Cambia branch…',
   'action.pull': 'Fetch / Pull (solo fast-forward)',
+  'action.gitPush': 'Git push dei commit',
   'action.dockerBuild': 'Docker build',
   'action.dockerPush': 'Docker push',
   'action.dockerBuildPush': 'Docker build & push',
@@ -357,6 +358,11 @@ export const it = {
 
   'gitDialog.switchTitle': 'Cambia branch',
   'gitDialog.syncTitle': 'Fetch / Pull',
+  'gitDialog.pushTitle': 'Git push',
+  'gitDialog.pushHint':
+    'Pubblica i commit locali del branch corrente sul suo upstream. Mai forzato: se il remote ha commit che non hai, il push viene rifiutato e niente cambia. Le modifiche non committate restano in locale.',
+  'gitDialog.setUpstream':
+    "Per i branch senza upstream: pubblicali su «origin» e imposta l'upstream",
   'gitDialog.branch': 'Branch di destinazione',
   'gitDialog.branchPlaceholder': 'es. develop',
   'gitDialog.availability': 'in {count} servizi su {total}',
@@ -371,6 +377,14 @@ export const it = {
   'gitDialog.dirtyBlock': 'Blocca il servizio',
   'gitDialog.dirtyStash': 'Stash automatico (ripristinabile)',
   'gitDialog.dirtySkip': 'Salta il servizio',
+  'gitDialog.dirtyStashPull': 'Stash, pull e ripristino delle modifiche',
+  'gitDialog.dirtyProceed': 'Procedi comunque (git si ferma se dovrebbe sovrascriverle)',
+  'gitDialog.dirtyHintBlock': 'Il servizio con modifiche non committate non viene toccato.',
+  'gitDialog.dirtyHintStash':
+    'Le modifiche vengono messe da parte, il pull viene eseguito e poi le modifiche tornano al loro posto. Se non si riapplicano senza conflitti, lo stash resta conservato e lo puoi ripristinare dal report.',
+  'gitDialog.dirtyHintProceed':
+    'Il pull parte con le modifiche presenti: se dovesse sovrascrivere un file modificato, git si ferma senza toccare nulla.',
+  'gitDialog.dirtyHintSkip': 'Il servizio con modifiche non committate viene saltato.',
   'gitDialog.operation': 'Operazione',
   'gitDialog.fetch': 'Solo fetch (nessuna modifica ai file)',
   'gitDialog.pull': 'Pull solo fast-forward (mai merge automatici)',

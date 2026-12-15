@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
-   * Dialog delle operazioni git (§7.1, §7.2, §8.2): opzioni, anteprima con il preflight su
-   * tutti i servizi e conferma. Nessuna modifica prima della conferma; il core ripete il
+   * Dialog delle operazioni git (§7.1, §7.2, §8.2): cambio branch, fetch/pull e push;
+   * opzioni, anteprima con il preflight su tutti i servizi e conferma. Nessuna modifica prima della conferma; il core ripete il
    * preflight all'avvio.
    */
   import type {
@@ -16,7 +16,7 @@
   import Dialog from '../glass/Dialog.svelte';
   import Icon from '../glass/Icon.svelte';
   import StateBadge from '../glass/StateBadge.svelte';
-  import { t } from '../i18n';
+  import { t, type MessageKey } from '../i18n';
   import {
     POLICY_LABEL,
     planCounts,
@@ -34,6 +34,7 @@
   );
   const nodeId = $derived(ref ? coreId(ref) : null);
   const isSwitch = $derived(request?.action === 'switchBranch');
+  const isPush = $derived(request?.action === 'gitPush');
 
   let open = $state(false);
   let operation = $state<'fetch' | 'pull'>('pull');
@@ -42,6 +43,7 @@
   let dirty = $state<DirtyPolicy>('block');
   let policy = $state<ExecutionPolicy>('continue_on_error');
   let autoRollback = $state(false);
+  let setUpstream = $state(false);
   let union = $state<BranchUnion | null>(null);
   let unionError = $state<string | null>(null);
   let plan = $state<JobPlan | null>(null);
@@ -65,6 +67,7 @@
     dirty = 'block';
     policy = req.action === 'switchBranch' ? 'all_or_nothing' : 'continue_on_error';
     autoRollback = false;
+    setUpstream = false;
     union = null;
     unionError = null;
     plan = null;
@@ -86,10 +89,20 @@
       if (name === '') return null;
       return { kind: 'switchBranch', nodeId, branch: name, missing, dirty, autoRollback, policy };
     }
+    if (request.action === 'gitPush') {
+      return { kind: 'push', nodeId, setUpstream, policy };
+    }
     return operation === 'fetch'
       ? { kind: 'fetch', nodeId, policy }
-      : { kind: 'pull', nodeId, dirty: dirty === 'stash' ? 'block' : dirty, policy };
+      : { kind: 'pull', nodeId, dirty, policy };
   });
+
+  const DIRTY_HINT = {
+    block: 'gitDialog.dirtyHintBlock',
+    stash: 'gitDialog.dirtyHintStash',
+    proceed: 'gitDialog.dirtyHintProceed',
+    skip: 'gitDialog.dirtyHintSkip',
+  } as const satisfies Record<DirtyPolicy, MessageKey>;
 
   // Anteprima: preflight rifatto (con un piccolo ritardo) a ogni cambio di opzioni.
   $effect(() => {
@@ -163,7 +176,13 @@
     }
   }
 
-  const title = $derived(isSwitch ? t('gitDialog.switchTitle') : t('gitDialog.syncTitle'));
+  const title = $derived(
+    isSwitch
+      ? t('gitDialog.switchTitle')
+      : isPush
+        ? t('gitDialog.pushTitle')
+        : t('gitDialog.syncTitle'),
+  );
   const nodeName = $derived(
     ref?.kind === 'group'
       ? ref.group.name
@@ -242,6 +261,12 @@
             </select>
           </label>
         </div>
+      {:else if isPush}
+        <p class="hint">{t('gitDialog.pushHint')}</p>
+        <label class="check">
+          <input type="checkbox" bind:checked={setUpstream} />
+          {t('gitDialog.setUpstream')}
+        </label>
       {:else}
         <fieldset class="field">
           <legend>{t('gitDialog.operation')}</legend>
@@ -259,9 +284,12 @@
             <span>{t('gitDialog.dirty')}</span>
             <select bind:value={dirty}>
               <option value="block">{t('gitDialog.dirtyBlock')}</option>
+              <option value="stash">{t('gitDialog.dirtyStashPull')}</option>
+              <option value="proceed">{t('gitDialog.dirtyProceed')}</option>
               <option value="skip">{t('gitDialog.dirtySkip')}</option>
             </select>
           </label>
+          <p class="hint">{t(DIRTY_HINT[dirty])}</p>
         {/if}
       {/if}
       <div class="row">

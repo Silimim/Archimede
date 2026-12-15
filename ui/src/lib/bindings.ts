@@ -1600,6 +1600,14 @@ nodeId: string;
 dirty: DirtyPolicy; 
 /**  Politica (default: continua sugli errori). */
 policy?: ExecutionPolicy | null } | 
+/**  Push dei commit locali del branch corrente di tutti i servizi del nodo. */
+{ kind: "push"; 
+/**  Nodo. */
+nodeId: string; 
+/**  Senza upstream: push sul remote predefinito impostandolo come upstream. */
+setUpstream: boolean; 
+/**  Politica (default: continua sugli errori). */
+policy?: ExecutionPolicy | null } | 
 /**  Cambio branch. */
 { kind: "switchBranch"; 
 /**  Nodo. */
@@ -1690,6 +1698,14 @@ policy: ExecutionPolicy | null } |
 nodeId: string; 
 /**  Modifiche non committate. */
 dirty: DirtyPolicy; 
+/**  Politica (default: continua sugli errori). */
+policy: ExecutionPolicy | null } | 
+/**  Push dei commit locali del branch corrente di tutti i servizi del nodo. */
+{ kind: "push"; 
+/**  Nodo. */
+nodeId: string; 
+/**  Senza upstream: push sul remote predefinito impostandolo come upstream. */
+setUpstream: boolean; 
 /**  Politica (default: continua sugli errori). */
 policy: ExecutionPolicy | null } | 
 /**  Cambio branch. */
@@ -2014,6 +2030,8 @@ export type OperationKind =
 "fetch" | 
 /**  `git pull --ff-only`. */
 "pull" | 
+/**  `git push` dei commit locali sul branch remoto (mai forzato). */
+"git_push" | 
 /**  Cambio branch. */
 "switch_branch" | 
 /**  Ritorno ai branch di partenza di un cambio branch. */
