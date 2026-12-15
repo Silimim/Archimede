@@ -258,6 +258,7 @@ fn plan_pull(
     service: &ServiceRef,
     git: Result<&GitCli, &OpError>,
     dirty: DirtyPolicy,
+    job_id: &str,
 ) -> ServiceDraft {
     let draft = ServiceDraft::new(service);
     let (mut draft, repo) = match common_checks(draft, git, true) {
@@ -285,14 +286,197 @@ fn plan_pull(
         CheckStatus::Pass,
         format!("upstream {upstream}"),
     );
-    if let Err(outcome) = dirty_check(&mut draft, &repo, dirty, false) {
-        return apply(draft, outcome);
-    }
+    let stash = match dirty_check(&mut draft, &repo, dirty, true) {
+        Ok(stash) => stash,
+        Err(outcome) => return apply(draft, outcome),
+    };
+    draft.plan.will_stash = stash;
+    let description = if stash {
+        format!("stash automatico, git pull --ff-only da {upstream}, poi ripristino dello stash")
+    } else {
+        format!("git pull --ff-only da {upstream}")
+    };
     draft.run(
-        format!("git pull --ff-only da {upstream}"),
+        description,
         vec![PlannedStep {
             label: "Pull (fast-forward)".into(),
-            action: StepAction::GitPull,
+            action: StepAction::GitPull {
+                stash: stash.then(|| stash_message(job_id)),
+            },
+            after_previous: false,
+            key: None,
+            needs: Vec::new(),
+        }],
+    )
+}
+
+/// `origin/feature/x` → (`origin`, `feature/x`): il remote più lungo che fa da prefisso
+/// (anche i nomi dei remote possono contenere `/`).
+fn split_upstream<'a>(upstream: &'a str, remotes: &'a [String]) -> Option<(&'a str, &'a str)> {
+    remotes
+        .iter()
+        .filter(|r| {
+            upstream.len() > r.len() + 1
+                && upstream.starts_with(r.as_str())
+                && upstream.as_bytes()[r.len()] == b'/'
+        })
+        .max_by_key(|r| r.len())
+        .map(|r| (r.as_str(), &upstream[r.len() + 1..]))
+}
+
+/// Remote su cui pubblicare un branch senza upstream: `origin`, oppure l'unico remote.
+fn default_remote(remotes: &[String]) -> Option<&str> {
+    if remotes.iter().any(|r| r == "origin") {
+        Some("origin")
+    } else if remotes.len() == 1 {
+        remotes.first().map(String::as_str)
+    } else {
+        None
+    }
+}
+
+fn plan_push(
+    service: &ServiceRef,
+    git: Result<&GitCli, &OpError>,
+    set_upstream: bool,
+) -> ServiceDraft {
+    let draft = ServiceDraft::new(service);
+    let (mut draft, repo) = match common_checks(draft, git, false) {
+        Ok(ok) => ok,
+        Err(failed) => return failed,
+    };
+    if repo.detached {
+        draft.check(
+            "upstream",
+            CheckStatus::Warn,
+            "HEAD staccato: nessun branch",
+        );
+        return draft.skip("HEAD staccato: non c'è un branch da pubblicare");
+    }
+    let Some(branch) = repo.branch.clone().filter(|_| !repo.unborn) else {
+        draft.check("upstream", CheckStatus::Warn, "branch senza commit");
+        return draft.skip("il branch non ha ancora commit");
+    };
+    let (remote, remote_branch, set) = match repo.upstream.as_deref() {
+        Some(upstream) => match split_upstream(upstream, &repo.remotes) {
+            Some((remote, remote_branch)) => {
+                draft.check(
+                    "upstream",
+                    CheckStatus::Pass,
+                    format!("upstream {upstream}"),
+                );
+                (remote.to_owned(), remote_branch.to_owned(), false)
+            }
+            None => {
+                draft.check(
+                    "upstream",
+                    CheckStatus::Warn,
+                    format!("l'upstream {upstream} non corrisponde a un remote configurato"),
+                );
+                return draft.skip(format!("upstream {upstream} non su un remote noto"));
+            }
+        },
+        None if set_upstream => {
+            match default_remote(&repo.remotes) {
+                Some(remote) => {
+                    draft.check(
+                    "upstream",
+                    CheckStatus::Warn,
+                    format!("nessun upstream: verrà creato {remote}/{branch} e impostato come upstream"),
+                );
+                    (remote.to_owned(), branch.clone(), true)
+                }
+                None if repo.remotes.is_empty() => {
+                    draft.check("remote", CheckStatus::Warn, "nessun remote configurato");
+                    return draft.skip("nessun remote configurato");
+                }
+                None => {
+                    draft.check(
+                        "remote",
+                        CheckStatus::Warn,
+                        format!("più remote ({}) e nessun «origin»", repo.remotes.join(", ")),
+                    );
+                    return draft.skip("più remote e nessun «origin»: imposta l'upstream a mano");
+                }
+            }
+        }
+        None => {
+            draft.check("upstream", CheckStatus::Warn, "nessun upstream configurato");
+            return draft.skip(
+                "il branch non ha un upstream (attiva «imposta l'upstream» per pubblicarlo)",
+            );
+        }
+    };
+    if let Err(error) = validate_branch_name(&remote_branch) {
+        return draft.fail("upstream", error);
+    }
+    if remote.starts_with('-') {
+        return draft.fail(
+            "remote",
+            OpError::new(codes::GIT_REMOTE_NOT_FOUND)
+                .with_detail(format!("nome del remote non ammesso: «{remote}»")),
+        );
+    }
+    if !set {
+        // Commit da pubblicare, con i soli dati locali (aggiornati all'ultimo fetch).
+        let counts = crate::adapters::git::read_status(std::path::Path::new(&service.path))
+            .ok()
+            .and_then(|r| r.status.ahead.zip(r.status.behind));
+        match counts {
+            Some((0, 0)) => {
+                draft.check("commits", CheckStatus::Pass, "allineato all'upstream");
+                return draft.noop(format!(
+                    "niente da pubblicare: già allineato a {remote}/{remote_branch}"
+                ));
+            }
+            Some((0, behind)) => {
+                draft.check(
+                    "commits",
+                    CheckStatus::Pass,
+                    format!("nessun commit locale; il remote è avanti di {behind}"),
+                );
+                return draft.noop("niente da pubblicare (il remote è avanti: fai il pull)");
+            }
+            Some((ahead, behind)) if behind > 0 => {
+                return draft.fail(
+                    "commits",
+                    OpError::new(codes::GIT_PUSH_REJECTED).with_detail(format!(
+                        "{ahead} commit locali, ma il remote ne ha {behind} che non hai (dati dell'ultimo fetch): fai prima il pull"
+                    )),
+                );
+            }
+            Some((ahead, _)) => draft.check(
+                "commits",
+                CheckStatus::Pass,
+                format!("{ahead} commit da pubblicare"),
+            ),
+            None => draft.check(
+                "commits",
+                CheckStatus::Warn,
+                "commit da pubblicare non calcolabili: decide git",
+            ),
+        }
+    }
+    if repo.dirty.as_ref().is_ok_and(|d| *d) {
+        draft.check(
+            "worktree",
+            CheckStatus::Warn,
+            "modifiche non committate: non vengono pubblicate (solo i commit)",
+        );
+    }
+    draft.run(
+        if set {
+            format!("git push --set-upstream {remote} {branch}")
+        } else {
+            format!("git push {remote} {branch} → {remote_branch}")
+        },
+        vec![PlannedStep {
+            label: "Push".into(),
+            action: StepAction::GitPush {
+                remote,
+                branch: remote_branch,
+                set_upstream: set,
+            },
             after_previous: false,
             key: None,
             needs: Vec::new(),
@@ -502,7 +686,8 @@ pub fn plan_operation(
         .par_iter()
         .map(|service| match operation {
             Operation::Fetch => plan_fetch(service, git),
-            Operation::Pull { dirty } => plan_pull(service, git, *dirty),
+            Operation::Pull { dirty } => plan_pull(service, git, *dirty, job_id),
+            Operation::Push { set_upstream } => plan_push(service, git, *set_upstream),
             Operation::SwitchBranch {
                 branch,
                 missing,

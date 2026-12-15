@@ -13,6 +13,8 @@ export default defineConfig(
       'target/',
       'ui/dist/',
       'crates/',
+      // Worktree locali degli agenti (copie del progetto con i loro tsconfig).
+      '.claude/',
       // Generato da tauri-specta.
       'ui/src/lib/bindings.ts',
     ],

@@ -136,6 +136,8 @@ pub enum OperationKind {
     Fetch,
     /// `git pull --ff-only`.
     Pull,
+    /// `git push` dei commit locali sul branch remoto (mai forzato).
+    GitPush,
     /// Cambio branch.
     SwitchBranch,
     /// Ritorno ai branch di partenza di un cambio branch.
@@ -263,6 +265,11 @@ pub enum Operation {
         /// Politica per le modifiche non committate.
         dirty: DirtyPolicy,
     },
+    /// `git push` del branch corrente (mai forzato).
+    Push {
+        /// Senza upstream: push sul remote predefinito impostandolo come upstream.
+        set_upstream: bool,
+    },
     /// Cambio branch.
     SwitchBranch {
         /// Branch di destinazione.
@@ -332,6 +339,7 @@ impl Operation {
         match self {
             Self::Fetch => OperationKind::Fetch,
             Self::Pull { .. } => OperationKind::Pull,
+            Self::Push { .. } => OperationKind::GitPush,
             Self::SwitchBranch { .. } => OperationKind::SwitchBranch,
             Self::Rollback { .. } => OperationKind::Rollback,
             Self::RestoreStashes { .. } => OperationKind::RestoreStashes,
@@ -379,6 +387,15 @@ pub enum JobRequest {
         node_id: String,
         /// Modifiche non committate.
         dirty: DirtyPolicy,
+        /// Politica (default: continua sugli errori).
+        policy: Option<ExecutionPolicy>,
+    },
+    /// Push dei commit locali del branch corrente di tutti i servizi del nodo.
+    Push {
+        /// Nodo.
+        node_id: String,
+        /// Senza upstream: push sul remote predefinito impostandolo come upstream.
+        set_upstream: bool,
         /// Politica (default: continua sugli errori).
         policy: Option<ExecutionPolicy>,
     },

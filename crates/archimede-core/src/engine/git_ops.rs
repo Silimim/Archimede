@@ -2,7 +2,11 @@
 //!
 //! - fetch: `git fetch`;
 //! - pull: `git pull --no-rebase --ff-only` (divergenza → `GIT_NOT_FAST_FORWARD`, nessuna
-//!   modifica);
+//!   modifica), con stash automatico facoltativo: le modifiche vengono messe da parte prima
+//!   del pull e ripristinate subito dopo, anche se il pull fallisce; se il ripristino va in
+//!   conflitto lo stash resta conservato (`GIT_STASH_CONFLICT`, ripristinabile dal report);
+//! - push: `git push -- <remote> HEAD:refs/heads/<branch>`, mai forzato (rifiuto →
+//!   `GIT_PUSH_REJECTED` o `GIT_PUSH_DECLINED`, nessuna modifica);
 //! - cambio branch: branch di partenza registrato **prima** di toccare qualcosa, stash
 //!   automatico facoltativo, `git switch`; se il cambio fallisce e lo stash era stato
 //!   creato, lo stash viene riapplicato subito (il servizio torna com'era);
@@ -31,15 +35,12 @@ pub(crate) async fn execute(
             git_ok(ctx, GitOp::Fetch, &["fetch"]).await?;
             Ok(None)
         }
-        StepAction::GitPull => {
-            ensure_unlocked(ctx).await?;
-            let out = git_ok(ctx, GitOp::Pull, &["pull", "--no-rebase", "--ff-only"]).await?;
-            let up_to_date = out
-                .tail
-                .iter()
-                .any(|l| l.contains("Already up to date") || l.contains("Already up-to-date"));
-            Ok(up_to_date.then(|| "già aggiornato".to_owned()))
-        }
+        StepAction::GitPull { stash } => pull(ctx, stash.as_deref()).await,
+        StepAction::GitPush {
+            remote,
+            branch,
+            set_upstream,
+        } => push(ctx, remote, branch, *set_upstream).await,
         StepAction::GitSwitch {
             branch,
             mode,
@@ -93,6 +94,117 @@ async fn ensure_unlocked(ctx: &StepContext) -> Result<(), OpError> {
         }
         None => Ok(()),
     }
+}
+
+async fn pull(ctx: &StepContext, stash: Option<&str>) -> Result<Option<String>, OpError> {
+    ensure_unlocked(ctx).await?;
+    let stashed = match stash {
+        Some(message) => stash_changes(ctx, message).await?,
+        None => None,
+    };
+    let result = git_ok(ctx, GitOp::Pull, &["pull", "--no-rebase", "--ff-only"]).await;
+    let up_to_date = result.as_ref().is_ok_and(|out| {
+        out.tail
+            .iter()
+            .any(|l| l.contains("Already up to date") || l.contains("Already up-to-date"))
+    });
+    let Some(message) = stashed else {
+        return result.map(|_| up_to_date.then(|| "già aggiornato".to_owned()));
+    };
+    // Le modifiche tornano al loro posto in ogni caso, anche se il pull è fallito.
+    match (result, restore_stash(ctx, message).await) {
+        (Ok(_), Ok(_)) => {
+            ctx.record(|d| d.stash_restored = true);
+            Ok(Some(if up_to_date {
+                "già aggiornato · modifiche ripristinate".to_owned()
+            } else {
+                "aggiornato · modifiche ripristinate".to_owned()
+            }))
+        }
+        (Ok(_), Err(pop)) => {
+            ctx.log.system(&format!(
+                "Pull riuscito, ma lo stash «{message}» non si riapplica senza conflitti: è conservato"
+            ));
+            Err(pop.with_detail(format!(
+                "pull riuscito; lo stash «{message}» è conservato (ripristinalo dal report o a mano)"
+            )))
+        }
+        (Err(err), Ok(_)) => {
+            ctx.record(|d| d.stash_restored = true);
+            ctx.log
+                .system("Pull fallito: modifiche ripristinate dallo stash automatico");
+            Err(err)
+        }
+        (Err(err), Err(pop)) => {
+            ctx.log.system(&format!(
+                "Pull fallito e ripristino dello stash non riuscito ({}): lo stash «{message}» è conservato",
+                pop.code
+            ));
+            Err(err)
+        }
+    }
+}
+
+/// Stash automatico delle modifiche tracciate. `Ok(Some)` se lo stash è stato creato
+/// (registrato nel journal prima di crearlo), `Ok(None)` se non c'era niente da salvare.
+async fn stash_changes<'a>(
+    ctx: &StepContext,
+    message: &'a str,
+) -> Result<Option<&'a str>, OpError> {
+    let repo = inspect_repo(ctx).await?;
+    if !repo.dirty.as_ref().is_ok_and(|d| *d) {
+        return Ok(None);
+    }
+    ctx.record(|d| d.stash = Some(message.to_owned()));
+    match git_ok(ctx, GitOp::Stash, &["stash", "push", "-m", message]).await {
+        Ok(out)
+            if out
+                .tail
+                .iter()
+                .any(|l| l.contains("No local changes to save")) =>
+        {
+            ctx.record(|d| d.stash = None);
+            Ok(None)
+        }
+        Ok(_) => {
+            ctx.log
+                .system(&format!("Modifiche messe da parte nello stash «{message}»"));
+            Ok(Some(message))
+        }
+        Err(err) => {
+            ctx.record(|d| d.stash = None);
+            Err(err)
+        }
+    }
+}
+
+async fn push(
+    ctx: &StepContext,
+    remote: &str,
+    branch: &str,
+    set_upstream: bool,
+) -> Result<Option<String>, OpError> {
+    validate_branch_name(branch)?;
+    if remote.is_empty() || remote.starts_with('-') {
+        return Err(OpError::new(codes::GIT_REMOTE_NOT_FOUND)
+            .with_detail(format!("nome del remote non ammesso: «{remote}»")));
+    }
+    let refspec = format!("HEAD:refs/heads/{branch}");
+    let mut args = vec!["push"];
+    if set_upstream {
+        args.push("--set-upstream");
+    }
+    // Mai `--force`: un rifiuto del remote è un errore da mostrare, non da aggirare.
+    args.extend(["--", remote, &refspec]);
+    let out = git_ok(ctx, GitOp::Push, &args).await?;
+    let up_to_date = out.tail.iter().any(|l| l.contains("Everything up-to-date"));
+    Ok(Some(if up_to_date {
+        "niente da pubblicare".to_owned()
+    } else if set_upstream {
+        format!("pubblicato su {remote}/{branch} (upstream impostato)")
+    } else {
+        format!("pubblicato su {remote}/{branch}")
+    }))
 }
 
 async fn switch(

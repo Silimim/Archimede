@@ -92,7 +92,7 @@ describe('menu contestuale (§6.2)', () => {
     expect(service.get('dockerConfig')?.enabled).toBe(true);
     expect(menu('demo:/shop').get('dockerConfig')?.label).toBe(t('action.dockerConfig'));
     expect(menu('group:1').has('dockerConfig')).toBe(false);
-    for (const id of ['pull', 'switchBranch'] as ActionId[]) {
+    for (const id of ['pull', 'gitPush', 'switchBranch'] as ActionId[]) {
       expect(service.get(id)?.enabled, id).toBe(true);
       expect(GIT_DIALOG.has(id)).toBe(true);
     }

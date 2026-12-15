@@ -902,3 +902,247 @@ fn crash_mid_job_then_resume() {
     });
     second.shutdown_timeout(Duration::from_secs(5));
 }
+
+/// Un file da 5 righe pubblicato su origin e già presente nel clone del servizio 1.
+fn shared_lines(fx: &Fixture) -> PathBuf {
+    let colleague = fx.colleague(1);
+    commit_file(&colleague, "dati.txt", "a\nb\nc\nd\ne\n", "dati");
+    git(&colleague, &["push", "--quiet", "origin", "main"]);
+    git(&fx.repo(1), &["pull", "--quiet", "--ff-only"]);
+    colleague
+}
+
+fn stashes(repo: &Path) -> String {
+    git(repo, &["stash", "list"])
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pull_proceeds_with_unrelated_local_changes() {
+    let fx = Fixture::new(1);
+    let colleague = fx.colleague(1);
+    commit_file(&colleague, "nuovo.txt", "ciao\n", "novità");
+    git(&colleague, &["push", "--quiet", "origin", "main"]);
+    write(&fx.repo(1).join("README.md"), "modifica locale\n");
+    let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+
+    let job = engine
+        .start(JobRequest::Pull {
+            node_id: "all".into(),
+            dirty: DirtyPolicy::Proceed,
+            policy: None,
+        })
+        .await
+        .unwrap();
+    let done = finished(&events, &job.id).await;
+    assert_eq!(done.status, JobStatus::Succeeded);
+    assert_eq!(head(&fx.repo(1)), head(&colleague));
+    assert_eq!(
+        std::fs::read_to_string(fx.repo(1).join("README.md")).unwrap(),
+        "modifica locale\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pull_with_auto_stash_restores_the_changes() {
+    let fx = Fixture::new(1);
+    let colleague = shared_lines(&fx);
+    // Il collega cambia la prima riga, in locale si cambia l'ultima: stesso file.
+    write(&colleague.join("dati.txt"), "A\nb\nc\nd\ne\n");
+    git(&colleague, &["commit", "--quiet", "-am", "riga a"]);
+    git(&colleague, &["push", "--quiet", "origin", "main"]);
+    write(&fx.repo(1).join("dati.txt"), "a\nb\nc\nd\nE\n");
+    let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+
+    // "Procedi": git rifiuta, perché il pull sovrascriverebbe il file modificato.
+    let job = engine
+        .start(JobRequest::Pull {
+            node_id: "all".into(),
+            dirty: DirtyPolicy::Proceed,
+            policy: None,
+        })
+        .await
+        .unwrap();
+    let done = finished(&events, &job.id).await;
+    assert_eq!(error_code(&done, "svc1"), codes::GIT_DIRTY_WORKTREE);
+    assert_eq!(
+        std::fs::read_to_string(fx.repo(1).join("dati.txt")).unwrap(),
+        "a\nb\nc\nd\nE\n"
+    );
+
+    // Stash, pull, ripristino: entrambe le modifiche, nessuno stash rimasto.
+    let plan = engine
+        .plan(JobRequest::Pull {
+            node_id: "all".into(),
+            dirty: DirtyPolicy::Stash,
+            policy: None,
+        })
+        .await
+        .unwrap();
+    assert!(plan.services[0].will_stash);
+    let job = engine
+        .start(JobRequest::Pull {
+            node_id: "all".into(),
+            dirty: DirtyPolicy::Stash,
+            policy: None,
+        })
+        .await
+        .unwrap();
+    let done = finished(&events, &job.id).await;
+    assert_eq!(done.status, JobStatus::Succeeded);
+    let s = step(&done, "svc1");
+    assert!(
+        s.note
+            .as_deref()
+            .unwrap()
+            .contains("modifiche ripristinate")
+    );
+    assert!(s.data.stash_restored);
+    assert_eq!(done.pending_stashes, 0);
+    assert_eq!(head(&fx.repo(1)), head(&colleague));
+    assert_eq!(
+        std::fs::read_to_string(fx.repo(1).join("dati.txt")).unwrap(),
+        "A\nb\nc\nd\nE\n"
+    );
+    assert_eq!(stashes(&fx.repo(1)), "");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pull_with_auto_stash_keeps_a_conflicting_stash() {
+    let fx = Fixture::new(1);
+    let colleague = shared_lines(&fx);
+    write(&colleague.join("dati.txt"), "X\nb\nc\nd\ne\n");
+    git(&colleague, &["commit", "--quiet", "-am", "riga a, remoto"]);
+    git(&colleague, &["push", "--quiet", "origin", "main"]);
+    write(&fx.repo(1).join("dati.txt"), "Y\nb\nc\nd\ne\n");
+    let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+
+    let job = engine
+        .start(JobRequest::Pull {
+            node_id: "all".into(),
+            dirty: DirtyPolicy::Stash,
+            policy: None,
+        })
+        .await
+        .unwrap();
+    let done = finished(&events, &job.id).await;
+    // Il pull è avvenuto, lo stash in conflitto resta conservato e ripristinabile.
+    assert_eq!(done.status, JobStatus::Failed);
+    assert_eq!(error_code(&done, "svc1"), codes::GIT_STASH_CONFLICT);
+    assert_eq!(head(&fx.repo(1)), head(&colleague));
+    assert!(stashes(&fx.repo(1)).contains("archimede:auto:"));
+    assert_eq!(done.pending_stashes, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn push_publishes_local_commits_and_never_forces() {
+    let fx = Fixture::new(1);
+    let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+    let push = |set_upstream| JobRequest::Push {
+        node_id: "all".into(),
+        set_upstream,
+        policy: None,
+    };
+
+    // Niente da pubblicare.
+    let plan = engine.plan(push(false)).await.unwrap();
+    assert_eq!(plan.runnable, 0);
+
+    // Un commit locale, con modifiche non committate che non vengono pubblicate.
+    commit_file(&fx.repo(1), "locale.txt", "l\n", "commit locale");
+    write(&fx.repo(1).join("README.md"), "non committato\n");
+    let job = engine.start(push(false)).await.unwrap();
+    let done = finished(&events, &job.id).await;
+    assert_eq!(done.status, JobStatus::Succeeded);
+    assert_eq!(
+        git(&fx.origin(1), &["rev-parse", "main"]),
+        head(&fx.repo(1))
+    );
+
+    // Il remote ha un commit che il clone non ha (senza fetch): git rifiuta, nulla cambia.
+    let colleague = fx.colleague(1);
+    git(&colleague, &["pull", "--quiet", "--ff-only"]);
+    commit_file(&colleague, "remoto.txt", "r\n", "commit remoto");
+    git(&colleague, &["push", "--quiet", "origin", "main"]);
+    commit_file(&fx.repo(1), "altro.txt", "a\n", "altro commit locale");
+    let job = engine.start(push(false)).await.unwrap();
+    let done = finished(&events, &job.id).await;
+    assert_eq!(error_code(&done, "svc1"), codes::GIT_PUSH_REJECTED);
+    assert_eq!(git(&fx.origin(1), &["rev-parse", "main"]), head(&colleague));
+
+    // Dopo il fetch la divergenza è nota: il preflight blocca prima di provarci.
+    git(&fx.repo(1), &["fetch", "--quiet"]);
+    let plan = engine.plan(push(false)).await.unwrap();
+    assert_eq!(plan.runnable, 0);
+    assert!(matches!(
+        &plan.services[0].outcome,
+        archimede_core::engine::model::PlannedOutcome::Fail { error }
+            if error.code == codes::GIT_PUSH_REJECTED
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn push_sets_the_upstream_of_a_new_branch_only_on_request() {
+    let fx = Fixture::new(1);
+    git(&fx.repo(1), &["switch", "--quiet", "-c", "feature/nuova"]);
+    commit_file(&fx.repo(1), "f.txt", "f\n", "feature");
+    let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+
+    let job = engine
+        .start(JobRequest::Push {
+            node_id: "all".into(),
+            set_upstream: false,
+            policy: None,
+        })
+        .await;
+    // Senza upstream e senza richiesta: il servizio è saltato, niente da eseguire.
+    assert!(job.is_err());
+
+    let job = engine
+        .start(JobRequest::Push {
+            node_id: "all".into(),
+            set_upstream: true,
+            policy: None,
+        })
+        .await
+        .unwrap();
+    let done = finished(&events, &job.id).await;
+    assert_eq!(done.status, JobStatus::Succeeded);
+    assert_eq!(
+        git(&fx.origin(1), &["rev-parse", "feature/nuova"]),
+        head(&fx.repo(1))
+    );
+    assert_eq!(
+        git(&fx.repo(1), &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+        "origin/feature/nuova"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn push_declined_by_a_server_hook_is_classified() {
+    let fx = Fixture::new(1);
+    let hook = fx.origin(1).join("hooks").join("pre-receive");
+    write(
+        &hook,
+        "#!/bin/sh\necho \"branch protetto: serve una pull request\" >&2\nexit 1\n",
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    commit_file(&fx.repo(1), "locale.txt", "l\n", "commit locale");
+    let before = git(&fx.origin(1), &["rev-parse", "main"]);
+    let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+
+    let job = engine
+        .start(JobRequest::Push {
+            node_id: "all".into(),
+            set_upstream: false,
+            policy: None,
+        })
+        .await
+        .unwrap();
+    let done = finished(&events, &job.id).await;
+    assert_eq!(error_code(&done, "svc1"), codes::GIT_PUSH_DECLINED);
+    assert_eq!(git(&fx.origin(1), &["rev-parse", "main"]), before);
+}

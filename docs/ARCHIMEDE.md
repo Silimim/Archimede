@@ -63,7 +63,8 @@ chiedere aiuto.*
 
 ### Non-obiettivi (almeno fino alla 1.0)
 
-- Non è un client git completo (niente merge/rebase interattivi, niente staging granulare).
+- Non è un client git completo (niente merge/rebase interattivi, niente staging granulare,
+  niente commit): fa fetch, pull fast-forward, cambio branch e push dei commit già fatti.
 - Non è un orchestratore (niente Kubernetes, niente deploy in produzione).
 - Non sostituisce l'IDE: apre l'editor, non lo reimplementa.
 - Non esegue AI direttamente via API: delega ad Antigravity CLI (con provider astratto per il futuro).
@@ -278,6 +279,7 @@ L'azione si applica a **tutti i servizi discendenti** del nodo cliccato.
 |--------|:-----:|:-------:|:-------:|
 | Cambia branch… | ✓ | ✓ | ✓ |
 | Fetch / Pull (fast-forward only) | ✓ | ✓ | ✓ |
+| Git push dei commit (mai forzato) | ✓ | ✓ | ✓ |
 | Docker build | ✓ | ✓ | ✓ |
 | Docker push | ✓ | ✓ | ✓ |
 | Docker build & push | ✓ | ✓ | ✓ |
@@ -349,6 +351,31 @@ Richiesta → Pianificazione → Preflight (tutti i servizi) → Anteprima/Confe
 Fetch parallelo; pull **solo fast-forward** (`git pull --ff-only`). Se non è possibile
 (divergenza), lo step fallisce con codice `GIT_NOT_FAST_FORWARD` e nessuna modifica: niente
 merge automatici.
+
+Politica per i servizi **con modifiche non committate** (il fetch non tocca i file e non ne
+ha bisogno):
+
+| Politica | Comportamento |
+|----------|---------------|
+| *Blocca* (default) | Il servizio non viene toccato (`GIT_DIRTY_WORKTREE` nel preflight) |
+| *Stash, pull e ripristino* | Stash `archimede:auto:<jobId>` delle modifiche tracciate, pull, poi `git stash pop` subito, anche se il pull fallisce. Se lo stash non si riapplica senza conflitti resta conservato (`GIT_STASH_CONFLICT`) e si ripristina dal report |
+| *Procedi comunque* | Il pull parte con le modifiche presenti: se dovesse sovrascrivere un file modificato git si ferma senza toccare nulla (`GIT_DIRTY_WORKTREE`) |
+| *Salta il servizio* | Il servizio viene saltato |
+
+### 7.2.1 Git push
+
+Push dei commit locali del branch corrente di ogni servizio sul suo upstream:
+`git push -- <remote> HEAD:refs/heads/<branch>`, **mai `--force`**. Le modifiche non
+committate non vengono pubblicate (avviso nel preflight).
+
+- **Preflight**, con i soli dati locali (aggiornati all'ultimo fetch): nessun commit da
+  pubblicare → niente da fare; il remote ha commit che non hai → `GIT_PUSH_REJECTED` prima di
+  provarci; HEAD staccato o branch senza commit → servizio saltato.
+- **Branch senza upstream**: saltato, a meno che l'utente scelga «imposta l'upstream»; allora
+  il branch viene pubblicato su `origin` (o sull'unico remote) con `--set-upstream`.
+- **Errori**: rifiuto perché il remote è avanti → `GIT_PUSH_REJECTED` (fai prima il pull);
+  rifiuto del server (branch protetto, hook) → `GIT_PUSH_DECLINED`; autenticazione e rete come
+  per il fetch (`GIT_NETWORK` ritentabile). In ogni caso il remote non cambia.
 
 ### 7.3 Docker build
 
@@ -428,7 +455,7 @@ Ogni errore ha **codice stabile**, **categoria**, **ritentabile sì/no**, **mess
 | Categoria | Esempi di codice | Ritentabile |
 |-----------|------------------|:-----------:|
 | `ENV` — ambiente | `ENV_GIT_MISSING`, `ENV_DISK_LOW`, `ENV_PATH_TOO_LONG` | no |
-| `GIT` | `GIT_DIRTY_WORKTREE`, `GIT_BRANCH_NOT_FOUND`, `GIT_AUTH_FAILED`, `GIT_NOT_FAST_FORWARD`, `GIT_CHECKOUT_CONFLICT`, `GIT_BRANCH_IN_WORKTREE`, `GIT_NETWORK` | solo `GIT_NETWORK` |
+| `GIT` | `GIT_DIRTY_WORKTREE`, `GIT_BRANCH_NOT_FOUND`, `GIT_AUTH_FAILED`, `GIT_NOT_FAST_FORWARD`, `GIT_CHECKOUT_CONFLICT`, `GIT_BRANCH_IN_WORKTREE`, `GIT_STASH_CONFLICT`, `GIT_PUSH_REJECTED`, `GIT_PUSH_DECLINED`, `GIT_NETWORK` | solo `GIT_NETWORK` |
 | `DOCKER_BUILD` | `DOCKER_BUILD_STEP_FAILED`, `DOCKER_BUILD_BASE_IMAGE_PULL`, `DOCKER_BUILD_OOM` | solo pull base image |
 | `DOCKER_PUSH` | `DOCKER_PUSH_DENIED`, `DOCKER_PUSH_NETWORK`, `DOCKER_REGISTRY_RATE_LIMIT`, `DOCKER_REGISTRY_5XX` | rete, rate limit, 5xx |
 | `GITHUB` | `GH_AUTH`, `GH_RATE_LIMIT`, `GH_NOT_FOUND` | rate limit |

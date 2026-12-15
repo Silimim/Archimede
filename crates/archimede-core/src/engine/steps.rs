@@ -63,8 +63,22 @@ pub struct StepBuildArg {
 pub enum StepAction {
     /// `git fetch`.
     GitFetch,
-    /// `git pull --no-rebase --ff-only`.
-    GitPull,
+    /// `git pull --no-rebase --ff-only`, con stash automatico facoltativo (messo da parte
+    /// prima del pull e ripristinato subito dopo).
+    GitPull {
+        /// Messaggio dello stash automatico da creare se ci sono modifiche.
+        #[serde(default)]
+        stash: Option<String>,
+    },
+    /// `git push -- <remote> HEAD:refs/heads/<branch>` (mai forzato).
+    GitPush {
+        /// Remote.
+        remote: String,
+        /// Branch remoto.
+        branch: String,
+        /// Imposta il branch remoto come upstream (`--set-upstream`).
+        set_upstream: bool,
+    },
     /// Cambio branch, con stash automatico facoltativo.
     GitSwitch {
         /// Branch (o descrizione del commit per `Detach`).
@@ -154,7 +168,8 @@ impl StepAction {
     pub fn slot(&self) -> &'static str {
         match self {
             Self::GitFetch => "git_fetch",
-            Self::GitPull => "git_pull",
+            Self::GitPull { .. } => "git_pull",
+            Self::GitPush { .. } => "git_push",
             Self::GitSwitch { .. } => "git_branch",
             Self::GitRestoreStash { .. } => "git_stash",
             Self::DockerBuild { .. } => "docker_build",
@@ -175,7 +190,8 @@ impl StepAction {
     pub fn clears(&self) -> &'static [&'static str] {
         match self {
             Self::GitFetch => &["git_fetch"],
-            Self::GitPull => &["git_fetch", "git_pull"],
+            Self::GitPull { .. } => &["git_fetch", "git_pull"],
+            Self::GitPush { .. } => &["git_push"],
             Self::GitSwitch { .. } => &["git_branch"],
             Self::GitRestoreStash { .. } => &["git_stash"],
             Self::DockerBuild { .. } => &["docker_build"],

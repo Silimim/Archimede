@@ -22,6 +22,8 @@ pub enum GitOp {
     Stash,
     /// `git stash pop`.
     StashPop,
+    /// `git push`.
+    Push,
     /// Altri comandi.
     Other,
 }
@@ -52,6 +54,24 @@ const RULES: &[Rule] = &[
             "would be overwritten by merge",
             "could not restore untracked files",
             "the stash entry is kept",
+        ],
+    },
+    // Push: il server rifiuta (branch protetto, hook) o il remote ha commit che non abbiamo.
+    // Prima delle regole generiche, perché «rejected (non-fast-forward)» nel push significa
+    // «fai prima il pull», non una divergenza da integrare nel pull.
+    Rule {
+        code: codes::GIT_PUSH_DECLINED,
+        ops: &[GitOp::Push],
+        needles: &["[remote rejected]", "hook declined", "protected branch"],
+    },
+    Rule {
+        code: codes::GIT_PUSH_REJECTED,
+        ops: &[GitOp::Push],
+        needles: &[
+            "[rejected]",
+            "updates were rejected",
+            "(fetch first)",
+            "(non-fast-forward)",
         ],
     },
     Rule {
@@ -215,7 +235,18 @@ pub fn classify(op: GitOp, exit_code: Option<i32>, lines: &[String]) -> OpError 
 
     let mut err = OpError::new(code);
     err.exit_code = exit_code;
-    if let Some(detail) = main_message(lines) {
+    // Nel push la riga utile è quella del ref rifiutato (`! [rejected] … (fetch first)`),
+    // non il generico «failed to push some refs».
+    let rejected_ref = (op == GitOp::Push)
+        .then(|| {
+            lines
+                .iter()
+                .map(|l| l.trim())
+                .find(|l| l.starts_with("! ["))
+        })
+        .flatten()
+        .map(|l| l.trim_start_matches("! ").to_owned());
+    if let Some(detail) = rejected_ref.or_else(|| main_message(lines)) {
         err.detail = Some(detail);
     }
     err.files = involved_files(lines);
@@ -364,6 +395,31 @@ mod tests {
         assert_eq!(
             classify(GitOp::Switch, Some(1), &out).code,
             codes::GIT_UNKNOWN
+        );
+    }
+
+    #[test]
+    fn push_rules_take_precedence_and_keep_the_rejected_ref() {
+        let out = lines(
+            "To /tmp/r.git\n ! [rejected]        HEAD -> main (non-fast-forward)\nerror: failed to push some refs to '/tmp/r.git'\n",
+        );
+        let err = classify(GitOp::Push, Some(1), &out);
+        assert_eq!(err.code, codes::GIT_PUSH_REJECTED);
+        assert_eq!(
+            err.detail.as_deref(),
+            Some("[rejected]        HEAD -> main (non-fast-forward)")
+        );
+        // Le regole del push valgono solo per il push.
+        assert_ne!(
+            classify(GitOp::Fetch, Some(1), &out).code,
+            codes::GIT_PUSH_REJECTED
+        );
+        let out = lines(
+            "remote: error: GH006: Protected branch update failed for refs/heads/main.\n ! [remote rejected] main -> main (protected branch hook declined)\n",
+        );
+        assert_eq!(
+            classify(GitOp::Push, Some(1), &out).code,
+            codes::GIT_PUSH_DECLINED
         );
     }
 

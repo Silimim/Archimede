@@ -68,6 +68,8 @@ pub mod codes {
     pub const GIT_NO_UPSTREAM: &str = "GIT_NO_UPSTREAM";
     pub const GIT_DETACHED_HEAD: &str = "GIT_DETACHED_HEAD";
     pub const GIT_STASH_CONFLICT: &str = "GIT_STASH_CONFLICT";
+    pub const GIT_PUSH_REJECTED: &str = "GIT_PUSH_REJECTED";
+    pub const GIT_PUSH_DECLINED: &str = "GIT_PUSH_DECLINED";
     pub const GIT_UNKNOWN: &str = "GIT_UNKNOWN";
 
     pub const DOCKER_DAEMON_UNAVAILABLE: &str = "DOCKER_DAEMON_UNAVAILABLE";
@@ -301,6 +303,20 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         false,
         "lo stash non può essere riapplicato senza conflitti",
         "Lo stash è stato conservato: risolvi i conflitti a mano (`git stash list`, `git stash pop`).",
+    ),
+    spec(
+        GIT_PUSH_REJECTED,
+        C::Git,
+        false,
+        "il push è stato rifiutato: il remote ha commit che non hai in locale",
+        "Nessuna modifica è stata fatta. Fai prima il pull (o integra a mano con merge o rebase), poi ripeti il push. Archimede non forza mai il push.",
+    ),
+    spec(
+        GIT_PUSH_DECLINED,
+        C::Git,
+        false,
+        "il server ha rifiutato il push (branch protetto o hook del server)",
+        "Leggi il messaggio del server nel log: di solito serve una pull request o un permesso sul branch.",
     ),
     spec(
         GIT_UNKNOWN,

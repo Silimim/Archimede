@@ -1,0 +1,7 @@
+# op: push
+# exit: 1
+# git: git version 2.51.2.windows.1
+remote: branch protetto: serve una pull request        
+To /tmp/fixture/remoto.git
+ ! [remote rejected] HEAD -> main (pre-receive hook declined)
+error: failed to push some refs to '/tmp/fixture/remoto.git'

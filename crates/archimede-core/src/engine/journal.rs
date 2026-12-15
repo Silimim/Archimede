@@ -462,7 +462,7 @@ mod tests {
                 project: "P".into(),
             },
             label: "Pull".into(),
-            action: StepAction::GitPull,
+            action: StepAction::GitPull { stash: None },
             depends_on: vec![],
             status,
             attempts: 0,
