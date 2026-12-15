@@ -291,3 +291,45 @@ fn broken_repository_is_a_warning_not_a_failure() {
     assert!(broken.git_error.is_some());
     assert_eq!(broken.health.state, Health::Warning);
 }
+
+#[test]
+fn ignored_files_are_recognized_without_reading_the_status() {
+    use archimede_core::adapters::git::all_ignored;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("con spazi/app");
+    init_repo(&repo);
+    // Tracciato prima dell'ignore: un pattern non lo rende ignorato.
+    commit_file(&repo, "build.log", "x", "log tracciato");
+    commit_file(&repo, ".gitignore", "dist/\n*.log\n.venv\n", "ignora");
+    write(&repo.join("dist/assets/app.js"), "x");
+    write(&repo.join("debug.log"), "x");
+    write(&repo.join(".venv/lib/site.py"), "x");
+    write(&repo.join("src/main.rs"), "fn main() {}");
+
+    let ignored = [
+        repo.join("dist/assets/app.js"),
+        repo.join("dist"),
+        repo.join("debug.log"),
+        repo.join(".venv/lib/site.py"),
+    ];
+    assert!(all_ignored(&repo, &ignored));
+    for path in ["src/main.rs", "build.log", "README.md", ".gitignore", "src"] {
+        assert!(
+            !all_ignored(&repo, &[repo.join(path)]),
+            "{path} non è ignorato"
+        );
+    }
+    // Basta un file non ignorato nel lotto.
+    assert!(!all_ignored(
+        &repo,
+        &[ignored[0].clone(), repo.join("src/main.rs")]
+    ));
+    // Nel dubbio si rilegge.
+    assert!(!all_ignored(&repo, &[]));
+    assert!(!all_ignored(&repo, &[tmp.path().join("altrove.txt")]));
+    assert!(!all_ignored(
+        &tmp.path().join("non-un-repo"),
+        &[repo.join("debug.log")]
+    ));
+}

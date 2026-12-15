@@ -159,6 +159,15 @@ const RULES: &[Rule] = &[
         ],
     },
     Rule {
+        code: codes::GIT_BRANCH_IN_WORKTREE,
+        ops: &[],
+        // git ≥ 2.42 / versioni precedenti.
+        needles: &[
+            "is already used by worktree at",
+            "is already checked out at",
+        ],
+    },
+    Rule {
         code: codes::GIT_BRANCH_INVALID,
         ops: &[],
         needles: &["is not a valid branch name"],

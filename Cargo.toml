@@ -3,8 +3,9 @@ resolver = "3"
 members = ["crates/archimede-core", "crates/archimede-app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/Silimim/Archimede"
 publish = false
 
@@ -49,6 +50,7 @@ tauri-build = { version = "2.8.0", features = [] }
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-opener = "2.7.3"
+tauri-plugin-updater = "2.14.1"
 window-vibrancy = "0.8.1"
 specta = { version = "=2.0.0-rc.29", features = ["derive"] }
 specta-typescript = "=0.0.16"

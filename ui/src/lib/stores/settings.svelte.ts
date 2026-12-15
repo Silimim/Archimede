@@ -8,12 +8,16 @@ import { MediaQuery } from 'svelte/reactivity';
 import { AI_TIMEOUT_DEFAULT, clampTimeout } from '../ai';
 import type { Quality } from '../glass/tier';
 import { TIERS } from '../glass/tier';
+import { systemLocale, type Locale } from '../i18n';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
+export type LanguagePreference = 'it' | 'en' | 'system';
 export type MotionPreference = 'auto' | 'full' | 'reduced';
 
 export interface SettingsData {
   theme: ThemePreference;
+  /** Lingua dell'interfaccia: italiano di default (D5). */
+  language: LanguagePreference;
   quality: Quality;
   motion: MotionPreference;
   /** Usa l'effetto di sistema (Mica) nel tier Alto, se disponibile. */
@@ -32,6 +36,7 @@ export interface SettingsData {
 
 export const DEFAULT_SETTINGS: Readonly<SettingsData> = {
   theme: 'dark',
+  language: 'it',
   quality: 'auto',
   motion: 'auto',
   // Opzionale: con Mica la webview (WebView2) non applica `backdrop-filter`, quindi i
@@ -62,6 +67,7 @@ export function parseSettings(raw: string | null): SettingsData {
     allowed.includes(value as T) ? (value as T) : fallback;
   return {
     theme: pick(data.theme, ['dark', 'light', 'system'] as const, DEFAULT_SETTINGS.theme),
+    language: pick(data.language, ['it', 'en', 'system'] as const, DEFAULT_SETTINGS.language),
     quality: pick(data.quality, ['auto', ...TIERS] as const, DEFAULT_SETTINGS.quality),
     motion: pick(data.motion, ['auto', 'full', 'reduced'] as const, DEFAULT_SETTINGS.motion),
     windowEffect:
@@ -95,6 +101,7 @@ const prefersLight = new MediaQuery('(prefers-color-scheme: light)', false);
 
 export class Settings {
   theme = $state<ThemePreference>(DEFAULT_SETTINGS.theme);
+  language = $state<LanguagePreference>(DEFAULT_SETTINGS.language);
   quality = $state<Quality>(DEFAULT_SETTINGS.quality);
   motion = $state<MotionPreference>(DEFAULT_SETTINGS.motion);
   windowEffect = $state(DEFAULT_SETTINGS.windowEffect);
@@ -110,6 +117,7 @@ export class Settings {
     this.#storage = storage;
     const data = parseSettings(storage?.getItem(SETTINGS_KEY) ?? null);
     this.theme = data.theme;
+    this.language = data.language;
     this.quality = data.quality;
     this.motion = data.motion;
     this.windowEffect = data.windowEffect;
@@ -128,6 +136,11 @@ export class Settings {
     return this.theme;
   }
 
+  /** Lingua effettiva (risolve "sistema"). */
+  get effectiveLocale(): Locale {
+    return this.language === 'system' ? systemLocale() : this.language;
+  }
+
   /** Movimento ridotto: scelta esplicita o preferenza del sistema. */
   get reducedMotion(): boolean {
     if (this.motion === 'auto') {
@@ -139,6 +152,7 @@ export class Settings {
   snapshot(): SettingsData {
     return {
       theme: this.theme,
+      language: this.language,
       quality: this.quality,
       motion: this.motion,
       windowEffect: this.windowEffect,

@@ -672,6 +672,46 @@ async fn multi_service_switch_with_missing_branch_and_tracking() {
     assert!(!source.can_rollback);
 }
 
+/// Caso limite (Fase 7): il branch richiesto è già attivo in un worktree collegato. git
+/// rifiuta il cambio; l'errore ha un codice proprio e gli altri servizi proseguono.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn branch_active_in_another_worktree_has_its_own_error() {
+    let fx = Fixture::new(2);
+    for i in 1..=2 {
+        git(&fx.repo(i), &["branch", "feature/wt"]);
+    }
+    let linked = fx.dir.path().join("ws").join("svc1-feature");
+    git(
+        &fx.repo(1),
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            path_str(&linked),
+            "feature/wt",
+        ],
+    );
+    let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+
+    let job = engine
+        .start(JobRequest::SwitchBranch {
+            node_id: "all".into(),
+            branch: "feature/wt".into(),
+            missing: MissingBranchPolicy::Skip,
+            dirty: DirtyPolicy::Block,
+            auto_rollback: false,
+            policy: Some(ExecutionPolicy::ContinueOnError),
+        })
+        .await
+        .unwrap();
+    let done = finished(&events, &job.id).await;
+    assert_eq!(error_code(&done, "svc1"), codes::GIT_BRANCH_IN_WORKTREE);
+    assert_eq!(branch(&fx.repo(1)), "main");
+    assert_eq!(branch(&linked), "feature/wt");
+    assert_eq!(step(&done, "svc2").status, StepStatus::Succeeded);
+    assert_eq!(branch(&fx.repo(2)), "feature/wt");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn auto_stash_is_restored_by_rollback() {
     let fx = Fixture::new(2);

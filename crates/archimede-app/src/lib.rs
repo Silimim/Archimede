@@ -7,6 +7,7 @@ mod commands;
 mod events;
 mod github;
 mod state;
+mod updates;
 mod window_effects;
 
 use tauri::Manager;
@@ -73,6 +74,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::github_refresh,
             commands::github_statuses,
             commands::open_github_link,
+            updates::check_update,
+            updates::install_update,
         ])
         .events(collect_events![
             TreeChanged,
@@ -136,6 +139,8 @@ pub fn run() {
         })
         .setup(move |app| {
             builder.mount_events(app)?;
+            create_main_window(app)?;
+            updates::register(app)?;
             if let state::CoreState::Ready(core) = app.state::<state::CoreState>().inner() {
                 let _ = core.app.set(app.handle().clone());
                 start_workspace(core.workspace.clone());
@@ -167,6 +172,53 @@ pub fn run() {
             drop(log_guard.take());
         }
     });
+}
+
+/// La webview è pilotata da un driver WebDriver (E2E): msedgedriver sceglie la cartella dati
+/// di WebView2 e vi cerca `DevToolsActivePort`, quindi l'app non deve imporne un'altra.
+fn driven_by_webdriver() -> bool {
+    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    set("WEBVIEW2_USER_DATA_FOLDER")
+        || std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
+            .is_ok_and(|args| args.contains("--remote-debugging"))
+}
+
+/// Crea la finestra principale (in configurazione ha `create: false`). Con
+/// `ARCHIMEDE_HOME` impostata (sviluppo, test, E2E) anche i dati della webview
+/// (localStorage: preferenze, introduzione) stanno lì dentro, invece che nella cartella
+/// condivisa con l'app installata; sotto un driver WebDriver la cartella la sceglie il driver.
+fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
+    let Some(config) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+    else {
+        return Ok(());
+    };
+    let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    let isolated =
+        std::env::var_os(archimede_core::paths::HOME_ENV_VAR).is_some_and(|v| !v.is_empty());
+    let driven = driven_by_webdriver();
+    if driven {
+        for name in [
+            "WEBVIEW2_USER_DATA_FOLDER",
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        ] {
+            let value = std::env::var(name).unwrap_or_default();
+            tracing::info!(name, value, "webview pilotata da WebDriver");
+        }
+    }
+    if isolated
+        && !driven
+        && let Ok(paths) = archimede_core::AppPaths::resolve()
+    {
+        window = window.data_directory(paths.data_dir().join("webview"));
+    }
+    window.build()?;
+    Ok(())
 }
 
 /// Avvio del workspace in background: l'albero dalla cache è già disponibile, qui si

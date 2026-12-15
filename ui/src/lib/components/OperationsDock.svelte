@@ -9,7 +9,7 @@
   import Icon from '../glass/Icon.svelte';
   import StateBadge from '../glass/StateBadge.svelte';
   import { settle } from '../glass/motion';
-  import { t } from '../i18n';
+  import { getLocale, t } from '../i18n';
   import {
     JOB_LABEL,
     POLICY_LABEL,
@@ -69,7 +69,7 @@
     const at = job.createdAt;
     return at === null
       ? ''
-      : new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+      : new Date(at).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
   }
 
   function counts(job: Job): string {

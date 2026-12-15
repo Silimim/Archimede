@@ -28,9 +28,15 @@ export default defineConfig(
     },
   },
   {
-    files: ['*.js', 'ui/*.js', 'ui/*.ts'],
+    files: ['*.js', 'scripts/**/*.mjs', 'ui/*.js', 'ui/*.ts'],
     languageOptions: {
       globals: { ...globals.node },
+    },
+  },
+  {
+    files: ['e2e/**/*.mjs'],
+    languageOptions: {
+      globals: { ...globals.node, ...globals.mocha },
     },
   },
   {

@@ -1,7 +1,8 @@
 {
   "name": "archimede",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
+  "license": "MIT OR Apache-2.0",
   "description": "Dashboard desktop per progetti git/GitHub/Docker trattati come microservizi.",
   "type": "module",
   "engines": {
@@ -10,7 +11,7 @@
   "scripts": {
     "dev": "tauri dev",
     "dev:ui": "vite ui",
-    "build": "tauri build",
+    "build": "node scripts/build.mjs",
     "build:ui": "vite build ui",
     "tauri": "tauri",
     "bindings": "cargo test -p archimede-app --lib export_bindings_to_ui",
@@ -21,6 +22,8 @@
     "test:rust": "cargo test --workspace",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write . && cargo fmt --all",
+    "e2e": "wdio run e2e/wdio.conf.mjs",
+    "changelog": "node scripts/changelog.mjs",
     "verify": "npm run lint && npm run check && npm test && npm run check:rust && npm run test:rust"
   },
   "devDependencies": {
@@ -29,6 +32,11 @@
     "@tauri-apps/cli": "2.13.0",
     "@types/d3-force": "3.0.10",
     "@types/node": "24.19.5",
+    "@wdio/cli": "10.2.0",
+    "@wdio/globals": "10.2.0",
+    "@wdio/local-runner": "10.2.0",
+    "@wdio/mocha-framework": "10.2.0",
+    "@wdio/spec-reporter": "10.2.0",
     "eslint": "10.16.0",
     "eslint-config-prettier": "10.2.0",
     "eslint-plugin-svelte": "3.24.1",

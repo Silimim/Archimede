@@ -302,7 +302,14 @@ async fn git_in(
     };
     let out = process::run(&spec, sink, &CancellationToken::new())
         .await
-        .map_err(|e| OpError::new(codes::PROCESS_SPAWN_FAILED).with_detail(e.to_string()))?;
+        .map_err(|e| {
+            let code = if process::cwd_too_long(&e, &spec) {
+                codes::ENV_PATH_TOO_LONG
+            } else {
+                codes::PROCESS_SPAWN_FAILED
+            };
+            OpError::new(code).with_detail(e.to_string())
+        })?;
     if out.end == process::ProcessEnd::TimedOut {
         return Err(OpError::new(codes::PROCESS_TIMEOUT));
     }

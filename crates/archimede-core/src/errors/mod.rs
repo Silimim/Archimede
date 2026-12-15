@@ -50,6 +50,7 @@ pub mod codes {
     pub const ENV_GIT_TOO_OLD: &str = "ENV_GIT_TOO_OLD";
     pub const ENV_DISK_LOW: &str = "ENV_DISK_LOW";
     pub const ENV_DOCKER_MISSING: &str = "ENV_DOCKER_MISSING";
+    pub const ENV_PATH_TOO_LONG: &str = "ENV_PATH_TOO_LONG";
     pub const ENV_UNKNOWN: &str = "ENV_UNKNOWN";
 
     pub const GIT_REPO_INVALID: &str = "GIT_REPO_INVALID";
@@ -58,6 +59,7 @@ pub mod codes {
     pub const GIT_INDEX_LOCKED: &str = "GIT_INDEX_LOCKED";
     pub const GIT_BRANCH_NOT_FOUND: &str = "GIT_BRANCH_NOT_FOUND";
     pub const GIT_BRANCH_INVALID: &str = "GIT_BRANCH_INVALID";
+    pub const GIT_BRANCH_IN_WORKTREE: &str = "GIT_BRANCH_IN_WORKTREE";
     pub const GIT_AUTH_FAILED: &str = "GIT_AUTH_FAILED";
     pub const GIT_NETWORK: &str = "GIT_NETWORK";
     pub const GIT_REMOTE_NOT_FOUND: &str = "GIT_REMOTE_NOT_FOUND";
@@ -167,6 +169,13 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         "Aggiorna git almeno alla versione 2.23.",
     ),
     spec(
+        ENV_PATH_TOO_LONG,
+        C::Env,
+        false,
+        "la cartella del repository supera il limite di 260 caratteri di Windows",
+        "Sposta il repository in un percorso più corto, oppure abilita i percorsi lunghi di Windows (LongPathsEnabled) ed esegui git config --system core.longpaths true.",
+    ),
+    spec(
         ENV_DISK_LOW,
         C::Env,
         false,
@@ -222,6 +231,13 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         false,
         "il branch non esiste né in locale né sui remote",
         "Fai un fetch per aggiornare i branch remoti, oppure scegli la politica «crea da branch di default».",
+    ),
+    spec(
+        GIT_BRANCH_IN_WORKTREE,
+        C::Git,
+        false,
+        "il branch è già attivo in un altro worktree",
+        "Un branch può essere attivo in un solo worktree alla volta: lavora in quel worktree oppure scegli un altro branch (`git worktree list`).",
     ),
     spec(
         GIT_BRANCH_INVALID,

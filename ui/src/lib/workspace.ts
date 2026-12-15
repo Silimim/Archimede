@@ -10,7 +10,7 @@ import type {
   ServiceNode_Serialize,
   WorkspaceTree_Serialize,
 } from './bindings';
-import { t, type MessageKey } from './i18n';
+import { getLocale, t, type MessageKey } from './i18n';
 
 /** Albero del workspace come arriva da Rust. */
 export type Tree = WorkspaceTree_Serialize;
@@ -198,9 +198,9 @@ export function healthSegments(counts: HealthCounts): { state: Health; share: nu
 }
 
 /** Data e ora leggibili di una scansione (ms dall'epoca Unix). */
-export function formatScanTime(ms: number | null, locale = 'it-IT'): string {
+export function formatScanTime(ms: number | null, locale: string = getLocale()): string {
   if (ms === null) {
-    return 'mai';
+    return t('inspector.never');
   }
   return new Date(ms).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'medium' });
 }

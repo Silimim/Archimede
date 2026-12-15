@@ -1,11 +1,12 @@
+// @vitest-environment jsdom
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppInfo } from './bindings';
 import { loadAppInfo, osLabel } from './app-info';
 
 const sample: AppInfo = {
-  version: '0.1.0',
-  coreVersion: '0.1.0',
+  version: '1.0.0',
+  coreVersion: '1.0.0',
   os: 'windows',
   arch: 'x86_64',
   dataDir: 'C:\\Users\\dev\\AppData\\Local\\Archimede\\data',

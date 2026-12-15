@@ -427,8 +427,8 @@ Ogni errore ha **codice stabile**, **categoria**, **ritentabile sì/no**, **mess
 
 | Categoria | Esempi di codice | Ritentabile |
 |-----------|------------------|:-----------:|
-| `ENV` — ambiente | `ENV_GIT_MISSING`, `ENV_DISK_LOW` | no |
-| `GIT` | `GIT_DIRTY_WORKTREE`, `GIT_BRANCH_NOT_FOUND`, `GIT_AUTH_FAILED`, `GIT_NOT_FAST_FORWARD`, `GIT_CHECKOUT_CONFLICT`, `GIT_NETWORK` | solo `GIT_NETWORK` |
+| `ENV` — ambiente | `ENV_GIT_MISSING`, `ENV_DISK_LOW`, `ENV_PATH_TOO_LONG` | no |
+| `GIT` | `GIT_DIRTY_WORKTREE`, `GIT_BRANCH_NOT_FOUND`, `GIT_AUTH_FAILED`, `GIT_NOT_FAST_FORWARD`, `GIT_CHECKOUT_CONFLICT`, `GIT_BRANCH_IN_WORKTREE`, `GIT_NETWORK` | solo `GIT_NETWORK` |
 | `DOCKER_BUILD` | `DOCKER_BUILD_STEP_FAILED`, `DOCKER_BUILD_BASE_IMAGE_PULL`, `DOCKER_BUILD_OOM` | solo pull base image |
 | `DOCKER_PUSH` | `DOCKER_PUSH_DENIED`, `DOCKER_PUSH_NETWORK`, `DOCKER_REGISTRY_RATE_LIMIT`, `DOCKER_REGISTRY_5XX` | rete, rate limit, 5xx |
 | `GITHUB` | `GH_AUTH`, `GH_RATE_LIMIT`, `GH_NOT_FOUND` | rate limit |
@@ -848,10 +848,20 @@ gli eventuali stash nei repo (sempre espliciti).
 |---------|-----------|
 | Frame rate durante interazioni | 60 fps stabili (120 su schermi ad alta frequenza se il tier lo consente) |
 | CPU a riposo (finestra aperta, nessun job) | ~0% — nessun loop di animazione attivo inutilmente |
-| RAM a riposo | < 150 MB (app + webview) |
+| RAM a riposo | Processo Archimede (core Rust) < 60 MB privati; heap JS della UI < 40 MB. La webview si misura a parte (vedi sotto) |
 | Avvio a primo contenuto | < 1 s; albero progetti da cache SQLite, scansione in background |
 | Log streaming | 10.000 righe/s senza perdita di frame (lista virtualizzata, batch) |
 | Nodi sul canvas | 300 bolle a 60 fps nel tier Bilanciato |
+
+**Come si misura la RAM.** Il budget riguarda ciò che l'app controlla: la memoria privata
+del solo processo `archimede` (core Rust, cache, watcher) e l'heap JavaScript della pagina.
+I processi della webview (WebView2 su Windows: renderer, GPU, rete; WebKitGTK su Linux)
+sono condivisi con il runtime del sistema e dipendono dal driver grafico: su Windows 11
+valgono da soli ~250–300 MB privati (di cui il processo GPU 180–220 MB), uguali in tier
+Alto e Prestazioni. Si riportano come riferimento ma non fanno parte del budget: il vecchio
+obiettivo "< 150 MB app + webview" non era raggiungibile con nessuna webview di sistema.
+
+Misure della 1.0 (Windows 11) e audit di accessibilità: [AUDIT.md](AUDIT.md).
 
 ### 12.3 Glass a livelli (tier)
 
@@ -931,7 +941,7 @@ Da rifinire nella Fase 2 con una pagina "playground" del design system interna a
 | Parser errori | Fixture di **log reali** (`tests/fixtures/`) | Ogni codice errore ha almeno un log di esempio; un errore nuovo visto in uso = nuova fixture |
 | Integrazione (Rust) | Repo git temporanei creati nei test; Docker in CI Linux | Branch switch multi-repo con rollback, stash, build/push verso registry locale (`registry:2`) |
 | Unit (UI) | Vitest | Store, aggregazione stati, componenti logici |
-| E2E | WebDriver con `tauri-driver` (Windows e Linux) | Flussi principali: onboarding, menu contestuale, job, report |
+| E2E | WebdriverIO + `tauri-driver` sull'app di debug (`e2e/`; Windows con msedgedriver, Linux con WebKitWebDriver e xvfb) | Introduzione, menu contestuale (mouse e tastiera), job git reale, report dell'errore, pannello AI con l'agy finto |
 | Performance | Benchmark scansione (criterion), misure FPS manuali per tier | Budget §12.2 |
 | Lint/format | `clippy -D warnings`, `rustfmt`, ESLint, Prettier, `svelte-check` | Sempre in CI |
 
@@ -949,8 +959,10 @@ test su ogni PR; build dei bundle con artefatti scaricabili su `main` e a richie
 | Linux | AppImage, `.deb`, `.rpm` | Dipendenza WebKitGTK 4.1; test su Ubuntu LTS e Fedora |
 | macOS (Fase 8) | `.dmg` / `.app` | Firma e notarizzazione Apple |
 
-Aggiornamenti automatici con `tauri-plugin-updater` (manifest su GitHub Releases, firmati).
-Versionamento SemVer, changelog generato dai commit convenzionali.
+Aggiornamenti automatici con `tauri-plugin-updater` (manifest `latest.json` su GitHub Releases,
+pacchetti firmati; controllo su richiesta da Impostazioni → Informazioni). Versionamento SemVer,
+note di release generate dai commit (`scripts/changelog.mjs`: PR unite con i loro commit).
+Release in bozza a ogni tag `v*` con installazione e avvio verificati: vedi [RELEASE.md](RELEASE.md).
 
 ---
 
@@ -1065,8 +1077,8 @@ Da chiudere all'inizio della fase indicata:
 |---|-----------|------|----------|
 | D1 | Registry di default | 4 | **Decisa**: nessun default globale, impostato per progetto (UI o `archimede.toml`) |
 | D2 | Strategia di tag di default | 4 | **Decisa**: `<branch-normalizzato>-<sha7>` + `latest` opzionale (spento di default) |
-| D3 | Distribuzioni Linux di riferimento | 7 | Ubuntu 24.04 LTS e Fedora ultima |
-| D4 | Licenza e repository (pubblico/privato) | 0 | Da decidere |
+| D3 | Distribuzioni Linux di riferimento | 7 | **Decisa**: Ubuntu 24.04 LTS (`.deb`, AppImage) e l'ultima Fedora (`.rpm`); installazione e avvio verificati dal workflow di release ([RELEASE.md](RELEASE.md)) |
+| D4 | Licenza e repository (pubblico/privato) | 0 | **Decisa**: doppia licenza `MIT OR Apache-2.0`; repository pubblico per la 1.0 (serve anche all'updater: `latest.json` è letto senza autenticazione) |
 | D5 | Lingua dell'interfaccia | 2 | Italiano + inglese con i18n fin dall'inizio |
 | D6 | Analisi AI automatica a ogni errore | 5 | **Decisa**: disattivata di default (consumo di quota), attivabile nelle impostazioni; parte solo se agy è pronto, una sessione per job fallito |
 

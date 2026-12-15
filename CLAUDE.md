@@ -68,8 +68,11 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
   `job_finished`, `ai_session_changed`, `github_status_changed`, `github_auth_changed`),
   autenticazione GitHub e monitor in `src/github.rs`, stato e thread delle operazioni in
   `src/state.rs` (notifica di sistema a
-  fine job se la finestra non ha il focus), capability in
-  `capabilities/`, configurazione in `tauri.conf.json`. `tauri.windows.conf.json` è un merge
+  fine job se la finestra non ha il focus), updater in `src/updates.rs` (registrato solo se
+  la build ha `plugins.updater.pubkey`, cioè nelle release), capability in
+  `capabilities/`, configurazione in `tauri.conf.json`. La finestra principale ha
+  `create: false` e si crea nel setup (`create_main_window`): con `ARCHIMEDE_HOME` anche i
+  dati della webview vanno in `<home>/data/webview`. `tauri.windows.conf.json` è un merge
   patch JSON: ripete **tutta** la finestra principale con `transparent: true` (serve a Mica,
   applicato da `src/window_effects.rs`); se cambi la finestra in `tauri.conf.json`, aggiornala
   anche lì.
@@ -101,6 +104,15 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
   - `docker.ts` — richieste Docker, chiamate di configurazione e funzioni pure dei dialog.
   - `i18n/` — `it.ts` definisce le chiavi, `en.ts` è parziale (ricade sull'italiano).
   - `demo.ts` — dati di esempio per `npm run dev:ui` (senza IPC) e stress test a 300 bolle.
+- `e2e/` — test end-to-end (WebdriverIO 10 + `tauri-driver` 2.2.0 sull'app di debug): fixture
+  in una cartella temporanea (`fixture.mjs`: home isolata, repo git con remote locali, agy
+  finto nel PATH), specifiche in `specs/` con selettori ARIA e testi italiani.
+- `scripts/` — `build.mjs` (build con retry su `os error 1224/32` di Windows),
+  `msedgedriver.mjs` (driver della versione di WebView2), `changelog.mjs` (note dai commit),
+  `release-config.mjs` (updater e firma dai segreti del repository).
+- `.github/workflows/` — `ci.yml` (lint, test, E2E, bundle su main) e `release.yml` (tag `v*`
+  → bozza di release, pacchetti, installazione su Ubuntu 24.04/Fedora/Windows). Chiavi e
+  certificati solo come segreti del repository, mai nel codice: vedi `docs/RELEASE.md`.
 - `package.json` sta alla radice (così la CLI di Tauri trova sia `ui/` sia il crate app).
 
 ## Comandi di sviluppo
@@ -112,7 +124,9 @@ Build Tools MSVC e WebView2, su Linux WebKitGTK 4.1 (vedi `.github/workflows/ci.
 npm install              # dipendenze UI e CLI di Tauri
 npm run dev              # app in sviluppo (Vite + Tauri, hot reload)
 npm run dev:ui           # solo UI nel browser (l'IPC non è disponibile)
-npm run build            # bundle installabili in target/release/bundle/
+npm run build            # bundle installabili in target/release/bundle/ (retry su file bloccati)
+npm run e2e              # E2E con tauri-driver (E2E_SKIP_BUILD=1 per riusare l'app di debug)
+npm run changelog        # note di release dai commit dal tag precedente
 npm run lint             # ESLint + Prettier (check)
 npm run check            # svelte-check (tipi TS/Svelte)
 npm test                 # Vitest
@@ -136,8 +150,13 @@ npm run format           # Prettier + cargo fmt
   gli override sono indicizzati così e non vengono mai cancellati se orfani (§5).
 - Migrazioni: mai modificare una migrazione già pubblicata, aggiungerne una nuova con
   versione successiva in `store/migrations.rs`.
-- Dati in `ARCHIMEDE_HOME` se impostata (sviluppo/test), altrimenti cartelle standard
-  dell'OS; livello di log con `ARCHIMEDE_LOG` (es. `debug`).
+- Dati in `ARCHIMEDE_HOME` se impostata (sviluppo/test, compresi i dati della webview),
+  altrimenti cartelle standard dell'OS; livello di log con `ARCHIMEDE_LOG` (es. `debug`).
+- Watcher: ricorsione nativa solo su Windows/macOS; su Linux (`NATIVE_RECURSION = false`) si
+  osserva cartella per cartella saltando `node_modules`, `target` e simili. Le modifiche a file
+  ignorati da git (`adapters::git::all_ignored`) non rileggono lo stato del repository.
+- Testi colorati per stato: `color-mix(... var(--c) var(--state-text-mix), var(--text))`, così
+  il contrasto resta ≥ 4.5:1 anche nel tema chiaro (misure in `docs/AUDIT.md`).
 - Engine: ogni transizione passa dal journal prima della memoria; all'avvio i job rimasti
   `running` diventano `interrupted` (mai "in corso" dopo un riavvio). Nuovi errori: codice
   stabile in `errors` (con fallback `*_UNKNOWN`), mai stringhe libere verso la UI. I processi

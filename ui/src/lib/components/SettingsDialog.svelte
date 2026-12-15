@@ -9,8 +9,14 @@
   import { ai } from '../stores/ai.svelte';
   import { clockTime } from '../github';
   import { github } from '../stores/github.svelte';
-  import { settings, type MotionPreference, type ThemePreference } from '../stores/settings.svelte';
+  import {
+    settings,
+    type LanguagePreference,
+    type MotionPreference,
+    type ThemePreference,
+  } from '../stores/settings.svelte';
   import { ui } from '../stores/ui.svelte';
+  import { updates } from '../stores/updates.svelte';
   import { workspace } from '../stores/workspace.svelte';
 
   let open = $state(false);
@@ -38,6 +44,7 @@
 
   const QUALITIES: Quality[] = ['auto', ...TIERS];
   const THEMES: ThemePreference[] = ['dark', 'light', 'system'];
+  const LANGUAGES: LanguagePreference[] = ['it', 'en', 'system'];
   const MOTIONS: MotionPreference[] = ['auto', 'full', 'reduced'];
 
   const models = $derived(ai.health?.models ?? null);
@@ -113,6 +120,26 @@
                 onchange={() => settings.update({ theme })}
               />
               <span>{t(`settings.theme.${theme}` as MessageKey)}</span>
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>{t('settings.language')}</legend>
+        <div class="seg">
+          {#each LANGUAGES as language (language)}
+            <label>
+              <input
+                type="radio"
+                name="language"
+                value={language}
+                checked={settings.language === language}
+                onchange={() => settings.update({ language })}
+              />
+              <span lang={language === 'system' ? undefined : language}>
+                {t(`settings.language.${language}` as MessageKey)}
+              </span>
             </label>
           {/each}
         </div>
@@ -427,6 +454,41 @@
           <dt>{t('settings.dataDir')}</dt>
           <dd class="mono">{workspace.appInfo.dataDir}</dd>
         </dl>
+        {#if updates.supported}
+          <div class="row">
+            {#if updates.phase === 'available' || updates.phase === 'installing'}
+              <Button
+                size="sm"
+                variant="primary"
+                loading={updates.phase === 'installing'}
+                onclick={() => updates.install()}
+              >
+                {t('settings.updateInstall', { version: updates.info?.version ?? '' })}
+              </Button>
+            {:else}
+              <Button
+                size="sm"
+                icon="refresh"
+                loading={updates.phase === 'checking'}
+                onclick={() => updates.check()}
+              >
+                {t('settings.updateCheck')}
+              </Button>
+            {/if}
+          </div>
+          <p class="hint" role="status">
+            {#if updates.phase === 'upToDate'}{t('settings.updateNone')}
+            {:else if updates.phase === 'available'}{t('settings.updateAvailable', {
+                version: updates.info?.version ?? '',
+              })}
+            {:else if updates.phase === 'installing'}{t('settings.updateInstalling')}
+            {:else if updates.phase === 'disabled'}{t('settings.updateDisabled')}
+            {:else if updates.phase === 'error'}{t('settings.updateFailed', {
+                message: updates.error ?? '',
+              })}
+            {/if}
+          </p>
+        {/if}
       </section>
     {/if}
   </div>

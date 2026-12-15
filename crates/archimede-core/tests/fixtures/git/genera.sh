@@ -30,6 +30,9 @@ touch .git/index.lock
 save GIT_INDEX_LOCKED__switch switch $G switch feature
 rm .git/index.lock
 save GIT_BRANCH_INVALID__create switch $G switch -c "bad..name"
+$G worktree add -q ../wt-feature feature
+save GIT_BRANCH_IN_WORKTREE__switch switch $G switch feature
+$G worktree remove --force ../wt-feature
 # merge in conflitto → operazione in corso
 echo tre > a.txt && $G commit -qam tre
 $G merge feature >/dev/null 2>&1

@@ -20,12 +20,16 @@
 //! - Se il sistema operativo perde eventi (buffer pieno) il lotto è marcato
 //!   [`WatchBatch::rescan`]: chi lo riceve deve rileggere tutto.
 //!
-//! Nota (Linux): con inotify la sorveglianza ricorsiva registra ogni sottocartella; su
-//! alberi enormi può servire alzare `fs.inotify.max_user_watches`.
+//! - Dove il sistema operativo non osserva le sottocartelle da sé (Linux con inotify, BSD
+//!   con kqueue) la ricorsione è emulata: ogni cartella va registrata. Invece di lasciarlo
+//!   fare a notify (che registrerebbe anche `node_modules`, `target`, …) le cartelle si
+//!   registrano qui una per una, senza quelle rumorose, e quelle create dopo si aggiungono
+//!   quando compaiono negli eventi. Su Windows e macOS la ricorsione è nativa (un solo
+//!   handle per radice).
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::mpsc;
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -38,6 +42,9 @@ use crate::{Error, Result};
 
 /// Attesa di quiete prima di consegnare un lotto di eventi.
 pub const DEBOUNCE: Duration = Duration::from_millis(400);
+
+/// Il backend del sistema operativo osserva da sé le sottocartelle.
+pub const NATIVE_RECURSION: bool = cfg!(any(target_os = "windows", target_os = "macos"));
 
 /// Sottocartelle di `.git` che cambiano senza effetti sullo stato mostrato.
 pub const GIT_NOISE_DIRS: &[&str] = &["objects", "logs", "hooks", "info", "lfs", "modules"];
@@ -75,7 +82,7 @@ type Backend = Debouncer<notify::RecommendedWatcher, NoCache>;
 
 /// Watcher attivo: si ferma quando viene rilasciato.
 pub struct FsWatcher {
-    debouncer: Option<Backend>,
+    debouncer: Arc<Mutex<Option<Backend>>>,
     worker: Option<JoinHandle<()>>,
     watched: Vec<WatchTarget>,
 }
@@ -104,6 +111,33 @@ pub fn is_noise(rel: &str) -> bool {
     })
 }
 
+/// Cartelle da registrare una per una sotto `root` (ricorsione emulata): `root` e tutte le
+/// sottocartelle, senza quelle rumorose ([`is_noise`]) e senza seguire i link.
+pub fn emulated_dirs(root: &Path) -> Vec<PathBuf> {
+    let root_key = path_key(root);
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        out.push(dir);
+        for entry in entries.flatten() {
+            // `file_type` non segue i link: un link a una cartella non viene visitato.
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let path = entry.path();
+            let key = path_key(&path);
+            if key.len() > root_key.len() && is_noise(&key[root_key.len()..]) {
+                continue;
+            }
+            stack.push(path);
+        }
+    }
+    out
+}
+
 /// Scarta i percorsi rumorosi rispetto al target (il più interno) che li contiene.
 fn without_noise(
     target_keys: &[String],
@@ -130,7 +164,20 @@ impl FsWatcher {
     /// # Errors
     ///
     /// [`Error::Watcher`] se il backend del sistema operativo non è disponibile.
-    pub fn start<F>(targets: &[WatchTarget], mut handler: F) -> Result<Self>
+    pub fn start<F>(targets: &[WatchTarget], handler: F) -> Result<Self>
+    where
+        F: FnMut(WatchBatch) + Send + 'static,
+    {
+        Self::start_with(targets, handler, !NATIVE_RECURSION)
+    }
+
+    /// Come [`FsWatcher::start`]; con `emulate` le cartelle dei target ricorsivi si
+    /// registrano una per una (vedi [`emulated_dirs`]). Pubblico per i test su ogni OS.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Watcher`] se il backend del sistema operativo non è disponibile.
+    pub fn start_with<F>(targets: &[WatchTarget], mut handler: F, emulate: bool) -> Result<Self>
     where
         F: FnMut(WatchBatch) + Send + 'static,
     {
@@ -168,20 +215,40 @@ impl FsWatcher {
         .map_err(|e| Error::Watcher(e.to_string()))?;
 
         let mut watched = Vec::new();
+        // Ricorsione emulata: cartelle registrate (per non ripetere) e radici ricorsive.
+        let mut emulated: HashSet<PathBuf> = HashSet::new();
+        let mut recursive_roots: Vec<String> = Vec::new();
         for target in targets {
-            let mode = if target.recursive {
-                RecursiveMode::Recursive
-            } else {
-                RecursiveMode::NonRecursive
-            };
-            match debouncer.watch(&target.path, mode) {
-                Ok(()) => watched.push(target.clone()),
-                Err(error) => {
-                    tracing::warn!(path = %target.path.display(), %error, "cartella non osservabile");
+            let ok = if emulate && target.recursive {
+                let dirs = emulated_dirs(&target.path);
+                let ok = !dirs.is_empty()
+                    && add_watches(&mut debouncer, dirs.iter().cloned(), &mut emulated) > 0;
+                if ok {
+                    recursive_roots.push(path_key(&target.path));
                 }
+                ok
+            } else {
+                let mode = if target.recursive {
+                    RecursiveMode::Recursive
+                } else {
+                    RecursiveMode::NonRecursive
+                };
+                match debouncer.watch(&target.path, mode) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        tracing::warn!(path = %target.path.display(), %error, "cartella non osservabile");
+                        false
+                    }
+                }
+            };
+            if ok {
+                watched.push(target.clone());
             }
         }
+        let registered = emulated.len();
+        let debouncer = Arc::new(Mutex::new(Some(debouncer)));
 
+        let worker_debouncer = Arc::clone(&debouncer);
         let worker = std::thread::Builder::new()
             .name("archimede-watcher".into())
             .spawn(move || {
@@ -192,6 +259,9 @@ impl FsWatcher {
                     while let Ok(more) = rx.try_recv() {
                         batch.merge(more);
                     }
+                    if !recursive_roots.is_empty() {
+                        watch_new_dirs(&worker_debouncer, &batch, &recursive_roots, &mut emulated);
+                    }
                     handler(batch);
                 }
             })
@@ -199,11 +269,12 @@ impl FsWatcher {
 
         tracing::info!(
             targets = watched.len(),
+            emulated_dirs = registered,
             ms = started.elapsed().as_millis() as u64,
             "watcher avviato"
         );
         Ok(Self {
-            debouncer: Some(debouncer),
+            debouncer,
             worker: Some(worker),
             watched,
         })
@@ -215,9 +286,71 @@ impl FsWatcher {
     }
 }
 
+/// Registra le cartelle non ancora osservate (non ricorsive); restituisce quante.
+fn add_watches(
+    debouncer: &mut Backend,
+    dirs: impl IntoIterator<Item = PathBuf>,
+    registered: &mut HashSet<PathBuf>,
+) -> usize {
+    let mut added = 0;
+    for dir in dirs {
+        if registered.contains(&dir) {
+            continue;
+        }
+        match debouncer.watch(&dir, RecursiveMode::NonRecursive) {
+            Ok(()) => {
+                registered.insert(dir);
+                added += 1;
+            }
+            // Cartella già sparita o limite di inotify: si prosegue con le altre.
+            Err(error) => {
+                tracing::debug!(path = %dir.display(), %error, "cartella non osservabile")
+            }
+        }
+    }
+    added
+}
+
+/// Ricorsione emulata: le cartelle nuove (non rumorose, dentro una radice ricorsiva)
+/// comparse nel lotto vengono registrate con le loro sottocartelle.
+fn watch_new_dirs(
+    debouncer: &Mutex<Option<Backend>>,
+    batch: &WatchBatch,
+    roots: &[String],
+    registered: &mut HashSet<PathBuf>,
+) {
+    let fresh: Vec<&PathBuf> = batch
+        .paths
+        .iter()
+        .filter(|p| !registered.contains(*p))
+        .filter(|p| roots.iter().any(|r| is_within(&path_key(p), r)))
+        .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+        .collect();
+    if fresh.is_empty() {
+        return;
+    }
+    let mut guard = debouncer.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(backend) = guard.as_mut() else {
+        return;
+    };
+    for dir in fresh {
+        // I percorsi del lotto sono già senza rumore; le sottocartelle si filtrano qui.
+        let mut dirs = emulated_dirs(dir);
+        if dirs.is_empty() {
+            dirs.push(dir.clone());
+        }
+        add_watches(backend, dirs, registered);
+    }
+}
+
 impl Drop for FsWatcher {
     fn drop(&mut self) {
-        if let Some(debouncer) = self.debouncer.take() {
+        let taken = self
+            .debouncer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(debouncer) = taken {
             debouncer.stop_nonblocking();
         }
         // Il thread di lavoro termina da solo alla chiusura del canale; non lo si attende
@@ -284,6 +417,87 @@ mod tests {
             batch.paths.iter().any(|p| p.ends_with("main.rs")),
             "{batch:?}"
         );
+        drop(watcher);
+    }
+
+    #[test]
+    fn emulated_recursion_skips_heavy_directories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        for dir in [
+            "api/src/bin",
+            "api/node_modules/pkg/lib",
+            "api/target/debug/deps",
+            "api/.git/objects/ab",
+            "api/.git/refs/heads",
+        ] {
+            std::fs::create_dir_all(base.join(dir)).unwrap();
+        }
+        let keys: BTreeSet<String> = emulated_dirs(base)
+            .iter()
+            .map(|d| path_key(d)[path_key(base).len()..].to_owned())
+            .collect();
+        for wanted in [
+            "",
+            "/api",
+            "/api/src",
+            "/api/src/bin",
+            "/api/.git",
+            "/api/.git/refs/heads",
+        ] {
+            assert!(keys.contains(wanted), "manca {wanted:?} in {keys:?}");
+        }
+        assert!(
+            keys.iter().all(|k| !k.contains("node_modules")
+                && !k.contains("target")
+                && !k.contains("objects")),
+            "{keys:?}"
+        );
+    }
+
+    #[test]
+    fn emulated_recursion_follows_new_directories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut base = tmp.path().to_path_buf();
+        if cfg!(target_os = "macos") {
+            base = base.canonicalize().unwrap();
+        }
+        std::fs::create_dir_all(base.join("api/node_modules/pkg")).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let target = WatchTarget {
+            path: base.clone(),
+            recursive: true,
+        };
+        let watcher = FsWatcher::start_with(
+            &[target],
+            move |batch| {
+                let _ = tx.send(batch);
+            },
+            true,
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+
+        // Rumore: nessuna registrazione dentro node_modules, nessun lotto.
+        std::fs::write(base.join("api/node_modules/pkg/a.js"), "x").unwrap();
+        let noisy = rx.recv_timeout(Duration::from_secs(2));
+        assert!(noisy.is_err(), "lotto inatteso: {noisy:?}");
+
+        // Una cartella creata dopo l'avvio entra nella sorveglianza.
+        std::fs::create_dir_all(base.join("web/src")).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while rx.recv_timeout(Duration::from_millis(1500)).is_ok() {
+            assert!(std::time::Instant::now() < deadline, "lotti senza fine");
+        }
+        std::fs::write(base.join("web/src/main.ts"), "x").unwrap();
+        let mut seen = false;
+        while let Ok(batch) = rx.recv_timeout(Duration::from_secs(5)) {
+            if batch.paths.iter().any(|p| p.ends_with("main.ts")) {
+                seen = true;
+                break;
+            }
+        }
+        assert!(seen, "modifica nella cartella nuova non vista");
         drop(watcher);
     }
 
