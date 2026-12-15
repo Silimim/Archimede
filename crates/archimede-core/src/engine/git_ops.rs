@@ -52,7 +52,8 @@ pub(crate) async fn execute(
         StepAction::DockerBuild { .. }
         | StepAction::DockerPush { .. }
         | StepAction::AiSession { .. }
-        | StepAction::AiDiscard { .. } => {
+        | StepAction::AiDiscard { .. }
+        | StepAction::GithubCi { .. } => {
             Err(OpError::new(codes::INTERNAL_PANIC).with_detail("step non git"))
         }
     }

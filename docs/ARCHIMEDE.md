@@ -691,6 +691,62 @@ Implementazione: `AntigravityProvider` (`adapters/ai/`). In futuro: Claude Code 
 Rate limit gestito con cache (ETag / richieste condizionali) e polling adattivo solo per i
 nodi visibili.
 
+### 10.1 Autenticazione
+
+- All'avvio e su richiesta: se `gh` è nel `PATH` si usa `gh auth token --hostname github.com`
+  (processo con argomenti, `GH_PROMPT_DISABLED`, timeout 15 s); altrimenti il token salvato
+  nel keyring di sistema (chiave `github-token`), inserito dall'utente in Impostazioni →
+  GitHub. Basta un token fine-grained in sola lettura (Actions, Contents, Pull request).
+- Il token non viene mai scritto su file né nei log (`Debug` lo nasconde); la UI riceve solo
+  origine, utente (`GET /user`), presenza nel keyring, errore e limite di richieste.
+- Token rifiutato → `GH_AUTH`; rete assente → `GH_NETWORK` (il token resta, si riprova).
+
+### 10.2 CI e pull request
+
+- Client `octocrab` (rustls, senza redirect automatici) con `User-Agent`, versione dell'API
+  `2022-11-28` e timeout (10 s connessione, 30 s lettura). Le richieste sono solo `GET`.
+- Per ogni servizio con remote GitHub e un branch: `GET /repos/{o}/{r}/actions/runs?branch=…`
+  → ultimo run di ogni workflow, stato sintetico (in coda, in corso, riuscita, fallita,
+  annullata, saltata) e confronto del commit con HEAD locale; `GET /pulls?head=o:branch`
+  → PR aperte (numero, titolo, bozza, link).
+- Repository rinominati o trasferiti: l'API risponde `301` verso `/repositories/{id}/…`; il
+  redirect si segue solo verso lo stesso host (token ed ETag inclusi) e i redirect permanenti
+  vengono ricordati. Lo storage dei log (altro host) non riceve mai il token.
+- Badge della CI sulle bolle dei servizi e nell'elenco del progetto; nell'inspector: stato,
+  run con link, PR con link, "Controlla ora" e "Fetch" (job di fetch, aggiorna ahead/behind).
+
+### 10.3 Polling e rate limit
+
+- La UI comunica al core solo cosa è a schermo (`github_watch`): servizi **visibili** (bolle
+  del progetto aperto e servizio selezionato) e **di sfondo** (servizi dentro le bolle di
+  progetti e gruppi a schermo), più lo stato della finestra (visibile e attiva).
+- Cadenza: 20 s con una CI in corso, 60 s nei 10 minuti dopo un cambiamento, 5 minuti a
+  riposo; PR ogni 5 minuti e solo per i visibili; i servizi di sfondo leggono solo la CI, a
+  cadenza di riposo. Sotto il 10% di richieste rimaste gli intervalli si moltiplicano per 4.
+- Finestra senza focus o minimizzata (eventi nativi `Focused`/`Resized` + `is_minimized()`:
+  in WebView2 `document.visibilityState` non cambia quando la finestra viene minimizzata) o
+  pagina nascosta → nessuna richiesta: il ciclo aspetta un segnale senza timer. Al ritorno
+  del focus i controlli scaduti partono subito. Cambio di branch o di HEAD → nuovo
+  controllo immediato. Verificato con l'exe di release: minimizzata oltre la scadenza dei
+  5 minuti nessuna richiesta, al ripristino un giro immediato di soli `304`.
+- Ogni risposta con `ETag` va in cache (LRU, 2048 voci); le richieste successive sono
+  condizionali e un `304` non consuma il limite. Verificato su 29 repository reali: il secondo
+  giro completo è fatto solo di `304`.
+- Limite primario (`x-ratelimit-remaining: 0`) o secondario (`Retry-After`, `403/429`) →
+  `GH_RATE_LIMIT` con l'ora di ripresa: tutte le letture si sospendono fino ad allora e
+  l'inspector mostra l'attesa. Altri errori: backoff per servizio da 30 s a 15 minuti.
+
+### 10.4 Run falliti come errori
+
+- Un run fallito sul branch corrente (ultimo run del workflow) diventa un job dell'Operation
+  Engine con un solo step "CI GitHub": scarica i log dei job falliti (`filter=latest`, al
+  massimo 5 job, ultimo MiB di ciascuno, senza timestamp, sequenze ANSI e righe `##[debug]`)
+  e fallisce con `GH_CI_FAILED` (step e job nella posizione, file del workflow).
+- L'errore apre lo slot `github_ci` del servizio: anello rosso, ErrorReport e analisi AI con
+  lo stesso flusso della Fase 5. Ogni run (id + tentativo) si importa una volta sola, anche
+  dopo un riavvio o un'archiviazione (tabella `github_ci_imports`).
+- Quando la CI torna verde (o senza run) lo slot si chiude da solo.
+
 ---
 
 ## 11. Architettura software

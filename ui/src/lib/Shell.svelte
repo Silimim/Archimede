@@ -27,6 +27,7 @@
   import { TIERS, type Quality } from './glass/tier';
   import { t, type MessageKey } from './i18n';
   import { ai } from './stores/ai.svelte';
+  import { github } from './stores/github.svelte';
   import { jobs } from './stores/jobs.svelte';
   import { nav } from './stores/navigation.svelte';
   import { settings } from './stores/settings.svelte';
@@ -75,6 +76,11 @@
 
   $effect(() => {
     if (workspace.appInfo) glass.setOs(workspace.appInfo.os);
+  });
+
+  // GitHub: il core osserva solo ciò che è a schermo, con la finestra attiva (§10.3).
+  $effect(() => {
+    if (tree) github.watch(tree, nav.current, nav.selectedId);
   });
 
   function setQuality(quality: Quality): void {
@@ -248,6 +254,7 @@
     void tools.refresh();
     void jobs.init();
     void ai.init();
+    void github.init();
 
     // Inattività: dopo 15 s senza input, o con la finestra non attiva, il galleggiamento
     // delle bolle si ferma (CPU ~0% a riposo, §12.2).
@@ -287,6 +294,7 @@
       workspace.dispose();
       jobs.dispose();
       ai.dispose();
+      github.dispose();
     };
   });
 </script>

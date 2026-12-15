@@ -90,6 +90,8 @@ pub mod codes {
     pub const GH_AUTH: &str = "GH_AUTH";
     pub const GH_RATE_LIMIT: &str = "GH_RATE_LIMIT";
     pub const GH_NOT_FOUND: &str = "GH_NOT_FOUND";
+    pub const GH_NETWORK: &str = "GH_NETWORK";
+    pub const GH_CI_FAILED: &str = "GH_CI_FAILED";
     pub const GH_UNKNOWN: &str = "GH_UNKNOWN";
 
     pub const AI_CLI_MISSING: &str = "AI_CLI_MISSING";
@@ -417,22 +419,36 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         GH_AUTH,
         C::Github,
         false,
-        "autenticazione GitHub mancante o scaduta",
-        "Esegui `gh auth login`.",
+        "autenticazione GitHub mancante, scaduta o senza i permessi necessari",
+        "Esegui `gh auth login` oppure inserisci un token nelle impostazioni (serve l'accesso in lettura ad Actions e alle pull request).",
     ),
     spec(
         GH_RATE_LIMIT,
         C::Github,
         true,
         "limite di richieste GitHub raggiunto",
-        "Attendi e riprova.",
+        "Archimede riprende da solo allo scadere della finestra indicata da GitHub.",
     ),
     spec(
         GH_NOT_FOUND,
         C::Github,
         false,
         "risorsa GitHub non trovata",
-        "Controlla il repository remoto.",
+        "Controlla il remote del repository e che il token possa leggerlo (i repository privati senza accesso risultano inesistenti).",
+    ),
+    spec(
+        GH_NETWORK,
+        C::Github,
+        true,
+        "GitHub non è raggiungibile",
+        "Controlla la connessione: Archimede riprova da solo.",
+    ),
+    spec(
+        GH_CI_FAILED,
+        C::Github,
+        false,
+        "la CI di GitHub Actions è fallita sul branch",
+        "Leggi l'estratto del log del job fallito o analizzalo con Antigravity; il run si apre su GitHub dal link nel report.",
     ),
     spec(
         GH_UNKNOWN,
@@ -773,6 +789,7 @@ mod tests {
                 DOCKER_REGISTRY_RATE_LIMIT,
                 DOCKER_REGISTRY_5XX,
                 GH_RATE_LIMIT,
+                GH_NETWORK,
                 AI_TIMEOUT,
                 PROCESS_TIMEOUT,
             ]

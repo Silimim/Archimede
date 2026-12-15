@@ -5,6 +5,7 @@
 
 mod commands;
 mod events;
+mod github;
 mod state;
 mod window_effects;
 
@@ -12,7 +13,10 @@ use tauri::Manager;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
 pub use commands::{AppInfo, CommandError};
-pub use events::{AiSessionChanged, JobFinished, JobUpdated, NodeHealthChanged, TreeChanged};
+pub use events::{
+    AiSessionChanged, GithubAuthChanged, GithubStatusChanged, JobFinished, JobUpdated,
+    NodeHealthChanged, TreeChanged,
+};
 
 /// Percorso dei binding TypeScript generati, relativo al manifest di questo crate.
 pub const BINDINGS_PATH: &str =
@@ -63,13 +67,21 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_ai_session,
             commands::get_ai_diff,
             commands::accept_ai_fix,
+            commands::github_auth_status,
+            commands::set_github_token,
+            commands::github_watch,
+            commands::github_refresh,
+            commands::github_statuses,
+            commands::open_github_link,
         ])
         .events(collect_events![
             TreeChanged,
             NodeHealthChanged,
             JobUpdated,
             JobFinished,
-            AiSessionChanged
+            AiSessionChanged,
+            GithubStatusChanged,
+            GithubAuthChanged
         ])
 }
 
@@ -105,11 +117,35 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(core)
         .invoke_handler(builder.invoke_handler())
+        .on_window_event(|window, event| {
+            // GitHub si interroga solo con la finestra principale attiva: focus nativo e non
+            // minimizzata (minimizzare dall'esterno non sempre produce `Focused(false)`).
+            let focused = match event {
+                tauri::WindowEvent::Focused(focused) => *focused,
+                tauri::WindowEvent::Resized(_) => window.is_focused().unwrap_or(true),
+                _ => return,
+            };
+            if window.label() != "main" {
+                return;
+            }
+            let minimized = window.is_minimized().unwrap_or(false);
+            tracing::debug!(focused, minimized, "stato della finestra");
+            if let state::CoreState::Ready(core) = window.state::<state::CoreState>().inner() {
+                core.github.set_focused(focused && !minimized);
+            }
+        })
         .setup(move |app| {
             builder.mount_events(app)?;
             if let state::CoreState::Ready(core) = app.state::<state::CoreState>().inner() {
                 let _ = core.app.set(app.handle().clone());
                 start_workspace(core.workspace.clone());
+                // Token GitHub (`gh auth token` o keyring) in background: la finestra non
+                // aspetta la rete.
+                let github = std::sync::Arc::clone(&core.github);
+                let engine = core.engine.as_ref().ok().cloned();
+                tauri::async_runtime::spawn(async move {
+                    github.authenticate(engine.as_ref()).await;
+                });
             }
             Ok(())
         })
@@ -174,6 +210,8 @@ mod tests {
             "subscribeJobLog",
             "jobUpdated",
             "jobFinished",
+            "githubWatch",
+            "githubStatusChanged",
         ] {
             assert!(content.contains(name), "{name} manca nei binding");
         }

@@ -1,8 +1,15 @@
 //! Adapter GitHub (§10).
 //!
-//! Fase 1: riconoscimento dei remote GitHub (HTTPS e SSH) → owner/repo e link "apri su
-//! GitHub", senza rete. Autenticazione, stato GitHub Actions e pull request con
-//! `octocrab` arrivano nella Fase 6.
+//! - Fase 1: riconoscimento dei remote GitHub (HTTPS e SSH) → owner/repo e link "apri su
+//!   GitHub", senza rete.
+//! - Fase 6: autenticazione ([`auth`]: `gh auth token` o keyring), client in sola lettura
+//!   con richieste condizionali e rate limit ([`api`], su `octocrab`), stato di GitHub
+//!   Actions e pull request del branch corrente con polling adattivo ([`monitor`]).
+
+pub mod api;
+pub mod auth;
+pub mod model;
+pub mod monitor;
 
 use crate::model::GithubRepo;
 

@@ -3,3 +3,5 @@
 *.png binary
 *.ico binary
 *.icns binary
+# Risposte HTTP registrate: byte identici all'originale (BOM e CRLF di GitHub).
+crates/archimede-core/tests/fixtures/github/*.log -text

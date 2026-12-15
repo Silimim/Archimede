@@ -19,6 +19,8 @@ crates/archimede-app/gen/schemas/
 
 # Log e dati locali
 *.log
+# Log registrati dalle API reali per i test (risposte HTTP registrate).
+!crates/archimede-core/tests/fixtures/**/*.log
 *.db
 *.db-journal
 

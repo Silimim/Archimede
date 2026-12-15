@@ -160,7 +160,10 @@ impl ErrorReport {
 pub fn excerpt(lines: &[String]) -> Vec<String> {
     let first_error = lines.iter().position(|l| {
         let t = l.trim_start();
-        t.starts_with("fatal:") || t.starts_with("error:") || t.contains("ERROR")
+        t.starts_with("fatal:")
+            || t.starts_with("error:")
+            || t.starts_with("##[error]")
+            || t.contains("ERROR")
     });
     match first_error {
         Some(i) => {

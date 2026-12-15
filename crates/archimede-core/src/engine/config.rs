@@ -67,6 +67,8 @@ pub struct Concurrency {
     pub docker_push: usize,
     /// Analisi AI.
     pub ai: usize,
+    /// Richieste a GitHub (log della CI).
+    pub github: usize,
 }
 
 impl Default for Concurrency {
@@ -76,6 +78,7 @@ impl Default for Concurrency {
             docker_build: 2,
             docker_push: 4,
             ai: 1,
+            github: 4,
         }
     }
 }
@@ -88,6 +91,7 @@ impl Concurrency {
             Resource::DockerBuild => self.docker_build,
             Resource::DockerPush => self.docker_push,
             Resource::Ai => self.ai,
+            Resource::Github => self.github,
         }
         .clamp(1, 64)
     }
@@ -105,6 +109,8 @@ pub struct Timeouts {
     pub docker_push_secs: u64,
     /// AI (default 10 min).
     pub ai_secs: u64,
+    /// Download dei log della CI da GitHub (default 2 min).
+    pub github_secs: u64,
 }
 
 impl Default for Timeouts {
@@ -114,6 +120,7 @@ impl Default for Timeouts {
             docker_build_secs: 30 * 60,
             docker_push_secs: 15 * 60,
             ai_secs: 10 * 60,
+            github_secs: 120,
         }
     }
 }
@@ -126,6 +133,7 @@ impl Timeouts {
             Resource::DockerBuild => self.docker_build_secs,
             Resource::DockerPush => self.docker_push_secs,
             Resource::Ai => self.ai_secs,
+            Resource::Github => self.github_secs,
         };
         Duration::from_secs(secs.max(1))
     }

@@ -52,10 +52,22 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
   residui). Le sessioni sono step con `Resource::Ai` (semaforo 1, mai ritentate, non aprono
   errori); i servizi coinvolti vanno in `analyzing`. Test con un `agy` finto
   (`tests/fixtures/ai/fake-agy.mjs`, eseguito con Node) in `tests/ai_engine.rs`.
+  Fase 6 (GitHub, §10): `adapters/github` (`api.rs` client octocrab solo `GET` con cache ETag,
+  redirect dello stesso host, classificazione degli errori e lettura dei limiti; `auth.rs`
+  token da `gh auth token` o dal keyring; `model.rs` tipi API e stato per la UI;
+  `monitor.rs` polling adattivo dei soli servizi a schermo con la finestra attiva, pausa su
+  `GH_RATE_LIMIT`, eventi `CiFailed`/`CiRecovered`). Un run fallito diventa un job con uno
+  step `GithubCi` (`engine/github_ops.rs`: log dei job falliti, errore `GH_CI_FAILED` nello
+  slot `github_ci`), importato una volta sola (migrazione `0006_github`). Test con risposte
+  registrate e anonimizzate (`tests/fixtures/github`, wiremock) in `tests/github.rs`; verifica
+  in sola lettura su repository reali con `cargo run -p archimede-core --example
+  github_probe -- <cartella>`.
 - `crates/archimede-app` — shell Tauri 2: comandi IPC in `src/commands.rs` (tra cui job,
   log in streaming su `tauri::ipc::Channel` a lotti di ~50 ms, report), eventi verso la UI
   in `src/events.rs` (`tree_changed`, `node_health_changed`, `job_updated`,
-  `job_finished`, `ai_session_changed`), stato e thread delle operazioni in `src/state.rs` (notifica di sistema a
+  `job_finished`, `ai_session_changed`, `github_status_changed`, `github_auth_changed`),
+  autenticazione GitHub e monitor in `src/github.rs`, stato e thread delle operazioni in
+  `src/state.rs` (notifica di sistema a
   fine job se la finestra non ha il focus), capability in
   `capabilities/`, configurazione in `tauri.conf.json`. `tauri.windows.conf.json` è un merge
   patch JSON: ripete **tutta** la finestra principale con `transparent: true` (serve a Mica,
@@ -72,7 +84,11 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
   - `stores/` — stato con runes (`*.svelte.ts`): impostazioni, navigazione, workspace (IPC o
     dati demo), strumenti, UI, job (`jobs.svelte.ts`, aggiornato dagli eventi, senza
     polling), AI (`ai.svelte.ts`: stato di agy all'avvio e al focus, sessioni dall'evento,
-    analisi automatica D6). `actions/` — catalogo del menu contestuale §6.2 e palette.
+    analisi automatica D6), GitHub (`github.svelte.ts`: stati e accesso dagli eventi; dice
+    al core cosa è a schermo e se la finestra è attiva, il polling lo fa il core).
+    `actions/` — catalogo del menu contestuale §6.2 e palette.
+  - `github.ts` — logica pura di GitHub: servizi visibili/di sfondo per livello, badge della
+    CI, testi, dati demo. `CiBadge` per bolle e inspector.
   - `ai.ts` — logica pura dell'AI: stato del provider, opzioni, diff per file, analisi
     automatica. `AiPanel` (diagnosi, diff, accetta/scarta/itera/riprova) e `DiffView`.
   - `jobs.ts` — logica pura dei job (ordinamento, progresso, stati) e `LogBuffer` del log

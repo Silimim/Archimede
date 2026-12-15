@@ -21,6 +21,10 @@
   import { ai } from '../stores/ai.svelte';
   import { JOB_LABEL, jobHealth, jobsTouching } from '../jobs';
   import { jobs } from '../stores/jobs.svelte';
+  import { ciBadge, issueText, relativeTime } from '../github';
+  import { github } from '../stores/github.svelte';
+  import { tools } from '../stores/tools.svelte';
+  import CiBadge from './CiBadge.svelte';
 
   const ref = $derived(
     workspace.tree && nav.selectedId ? findNode(workspace.tree, nav.selectedId) : null,
@@ -57,6 +61,26 @@
         r.error.message,
       );
     }
+  }
+
+  async function openLink(url: string): Promise<void> {
+    const r = await github.openLink(url);
+    if (!r.ok) ui.notify(t('github.openFailed'), 'error', r.error.message);
+  }
+
+  async function refreshGithub(serviceId: string): Promise<void> {
+    const r = await github.refresh(serviceId);
+    if (!r.ok) ui.notify(t('github.refreshFailed'), 'error', r.error.message);
+  }
+
+  /** Fetch del servizio: aggiorna ahead/behind rispetto al remote (§10, su richiesta). */
+  async function fetchService(serviceId: string): Promise<void> {
+    const r = await jobs.start(
+      { kind: 'fetch', nodeId: serviceId, policy: 'continue_on_error' },
+      { focus: false },
+    );
+    if (r.ok) ui.notify(t('github.fetchStarted'));
+    else ui.notify(t('jobToast.startFailed'), 'error', `${r.error.code}: ${r.error.message}`);
   }
 
   function short(hash: string | null): string {
@@ -195,6 +219,9 @@
                   >
                     <StateBadge state={s.health.state} compact />
                     <span class="grow">{s.name}</span>
+                    {#if ciBadge(github.status(s.id))}
+                      <CiBadge state={github.status(s.id)?.ci ?? 'none'} compact />
+                    {/if}
                     <span class="muted mono small">{s.git?.branch ?? ''}</span>
                   </button>
                 </li>
@@ -241,6 +268,112 @@
               <p class="muted">{s.gitError ?? gitSummary(s)}</p>
             {/if}
           </section>
+          {#if git?.github}
+            {@const gh = github.status(s.id)}
+            <section>
+              <h3><Icon name="github" size={14} /> GitHub</h3>
+              {#if !gh}
+                <p class="muted small">
+                  {github.authState === 'ok'
+                    ? t('github.waiting')
+                    : github.authState === 'unknown'
+                      ? t('github.checkingAuth')
+                      : t('github.notAuthenticated')}
+                </p>
+                {#if github.authState === 'missing' || github.authState === 'error'}
+                  <div class="error-actions">
+                    <Button size="sm" variant="ghost" onclick={() => (ui.settingsOpen = true)}>
+                      {t('github.openSettings')}
+                    </Button>
+                  </div>
+                {/if}
+              {:else}
+                <div class="state-row">
+                  <CiBadge state={gh.ci} />
+                  <span class="muted small mono">{gh.branch}</span>
+                  {#if gh.checkedAt != null}
+                    <span class="muted small">· {relativeTime(gh.checkedAt)}</span>
+                  {/if}
+                </div>
+                {#if gh.headMatches === false}
+                  <p class="muted small">{t('github.headMismatch')}</p>
+                {/if}
+                {#if gh.issue}
+                  <p class="issue small" role="status">
+                    <code>{gh.issue.code}</code>
+                    {issueText(gh.issue)}
+                  </p>
+                {/if}
+                {#if gh.runs.length > 0}
+                  <h4>{t('github.workflows')}</h4>
+                  <ul class="jobs">
+                    {#each gh.runs as run (run.id)}
+                      <li>
+                        <button
+                          type="button"
+                          class="job-link"
+                          title={t('github.openRun')}
+                          onclick={() => openLink(run.url)}
+                        >
+                          <CiBadge state={run.state} compact />
+                          <span>
+                            {run.workflow} #{run.number}{run.attempt > 1
+                              ? ` · ${t('github.attempt', { n: run.attempt })}`
+                              : ''} · {relativeTime(Date.parse(run.updatedAt))}
+                          </span>
+                        </button>
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+                <h4>{t('github.pulls')}</h4>
+                {#if gh.pulls.length === 0}
+                  <p class="muted small">{t('github.noPulls')}</p>
+                {:else}
+                  <ul class="jobs">
+                    {#each gh.pulls as pr (pr.number)}
+                      <li>
+                        <button
+                          type="button"
+                          class="job-link"
+                          title={t('github.openPull')}
+                          onclick={() => openLink(pr.url)}
+                        >
+                          <span class="pr-number mono">#{pr.number}</span>
+                          {#if pr.state === 'draft'}
+                            <span class="pr-draft">{t('github.draft')}</span>
+                          {/if}
+                          <span>{pr.title}</span>
+                        </button>
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+              {/if}
+              <div class="error-actions">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="refresh"
+                  disabled={github.authState !== 'ok'}
+                  onclick={() => refreshGithub(s.id)}
+                >
+                  {t('github.refresh')}
+                </Button>
+                {#if git.upstream}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon="pull"
+                    disabled={tools.health('git') === 'missing'}
+                    onclick={() => fetchService(s.id)}
+                  >
+                    {t('github.fetch')}
+                  </Button>
+                {/if}
+              </div>
+            </section>
+          {/if}
           <section>
             <h3><Icon name="docker" size={14} /> {t('inspector.dockerTargets')}</h3>
             {#if s.dockerTargets.length === 0}
@@ -581,6 +714,35 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+
+  h4 {
+    margin: 8px 0 2px;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    color: var(--text-muted);
+  }
+
+  .issue {
+    margin: 4px 0;
+  }
+
+  .issue code {
+    color: var(--state-warn);
+  }
+
+  .pr-number {
+    flex: none;
+    color: var(--text-muted);
+  }
+
+  .pr-draft {
+    flex: none;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--line-strong);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
   }
 
   .open-error {

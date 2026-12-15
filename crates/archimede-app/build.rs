@@ -37,6 +37,12 @@ fn main() {
         "get_ai_session",
         "get_ai_diff",
         "accept_ai_fix",
+        "github_auth_status",
+        "set_github_token",
+        "github_watch",
+        "github_refresh",
+        "github_statuses",
+        "open_github_link",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("errore nella build di Tauri");

@@ -1,0 +1,399 @@
+﻿2026-12-14T16:43:53.9656833Z ##[debug]Starting: Controlli (Linux)
+2026-12-14T16:43:53.9690229Z ##[debug]Cleaning runner temp folder: /home/runner/work/_temp
+2026-12-14T16:43:53.9885841Z ##[debug]Starting: Set up job
+2026-12-14T16:43:53.9887724Z Current runner version: '2.338.2'
+2026-12-14T16:43:53.9923055Z ##[group]Runner Image Provisioner
+2026-12-14T16:43:53.9924384Z Hosted Compute Agent
+2026-12-14T16:43:53.9925816Z Version: 20261111.635
+2026-12-14T16:43:53.9927074Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-14T16:43:53.9928513Z Build Date: 2026-11-11T01:49:01Z
+2026-12-14T16:43:53.9929951Z Worker ID: {02e7887f-5cd8-47b3-a96c-089f832884c9}
+2026-12-14T16:43:53.9931397Z Region: eastus
+2026-12-14T16:43:53.9932411Z Cloud: Azure
+2026-12-14T16:43:53.9933551Z ##[endgroup]
+2026-12-14T16:43:53.9936444Z ##[group]Operating System
+2026-12-14T16:43:53.9937713Z Ubuntu
+2026-12-14T16:43:53.9938806Z 26.04.1
+2026-12-14T16:43:53.9939837Z LTS
+2026-12-14T16:43:53.9941019Z ##[endgroup]
+2026-12-14T16:43:53.9942118Z ##[group]Runner Image
+2026-12-14T16:43:53.9943974Z Image: ubuntu-26.04
+2026-12-14T16:43:53.9946746Z Version: 20261129.15.1
+2026-12-14T16:43:53.9949758Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261129.15/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-14T16:43:53.9953083Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261129.15
+2026-12-14T16:43:53.9955489Z ##[endgroup]
+2026-12-14T16:43:53.9958235Z ##[group]GITHUB_TOKEN Permissions
+2026-12-14T16:43:53.9962109Z Contents: read
+2026-12-14T16:43:53.9963083Z Metadata: read
+2026-12-14T16:43:53.9963969Z ##[endgroup]
+2026-12-14T16:43:53.9967773Z Secret source: Actions
+2026-12-14T16:43:53.9969366Z Cache mode: write
+2026-12-14T16:43:53.9971251Z ##[debug]Primary repository: acme/shop
+2026-12-14T16:43:53.9972731Z Prepare workflow directory
+2026-12-14T16:43:54.0078498Z ##[debug]Creating pipeline directory: '/home/runner/work/Archimede'
+2026-12-14T16:43:54.0085244Z ##[debug]Creating workspace directory: '/home/runner/work/Archimede/Archimede'
+2026-12-14T16:43:54.0088259Z ##[debug]Update context data
+2026-12-14T16:43:54.0094519Z ##[debug]Evaluating job-level environment variables
+2026-12-14T16:43:54.0548929Z ##[debug]Evaluating job container
+2026-12-14T16:43:54.0553345Z ##[debug]Evaluating job service containers
+2026-12-14T16:43:54.0557642Z ##[debug]Evaluating job defaults
+2026-12-14T16:43:54.0612171Z Prepare all required actions
+
+2026-12-14T16:46:49.7203399Z running 0 tests
+2026-12-14T16:46:49.7203925Z 
+2026-12-14T16:46:49.7205220Z test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-12-14T16:46:49.7208524Z [1m[92m     Running[0m unittests src/lib.rs (target/debug/build/archimede-core/0b7743459242fe74/out/archimede_core-0b7743459242fe74)
+2026-12-14T16:46:49.7209414Z 
+2026-12-14T16:46:49.7230384Z 
+2026-12-14T16:46:49.7230867Z running 171 tests
+2026-12-14T16:46:49.7237825Z test adapters::ai::antigravity::tests::analysis_args_are_read_only ... ok
+2026-12-14T16:46:49.7239208Z test adapters::ai::antigravity::tests::blank_model_is_ignored ... ok
+2026-12-14T16:46:49.7246047Z test adapters::ai::antigravity::tests::display_hides_prompt_and_schema ... ok
+2026-12-14T16:46:49.7247263Z test adapters::ai::antigravity::tests::failures_are_classified ... ok
+2026-12-14T16:46:49.7248410Z test adapters::ai::antigravity::tests::fix_args_allow_edits_but_not_git ... ok
+2026-12-14T16:46:49.7249579Z test adapters::ai::antigravity::tests::version_and_models_are_parsed ... ok
+2026-12-14T16:46:49.7251014Z test adapters::ai::prompt::tests::fix_and_project_prompts ... ok
+2026-12-14T16:46:49.7255874Z test adapters::ai::prompt::tests::analysis_prompt_follows_the_template ... ok
+2026-12-14T16:46:49.7257386Z test adapters::ai::prompt::tests::schema_is_valid_json ... ok
+2026-12-14T16:46:49.7262235Z test adapters::ai::stream::tests::collector_renders_readable_lines ... FAILED
+2026-12-14T16:46:49.7264617Z test adapters::ai::stream::tests::diagnosis_is_found_inside_text ... ok
+2026-12-14T16:46:49.7266771Z test adapters::ai::stream::tests::model_error_is_reported ... ok
+2026-12-14T16:46:49.7268286Z test adapters::ai::stream::tests::non_json_and_unknown_events_are_tolerated ... ok
+2026-12-14T16:46:49.7270422Z test adapters::ai::stream::tests::real_analysis_stream_is_parsed ... FAILED
+2026-12-14T16:46:49.7284102Z test adapters::ai::stream::tests::real_docker_build_analysis_is_parsed ... ok
+2026-12-14T16:46:49.7292423Z test adapters::ai::stream::tests::text_deltas_are_joined_into_lines ... ok
+2026-12-14T16:46:49.7294516Z test adapters::docker::credentials::tests::config_lookup_reads_only_keys ... ok
+2026-12-14T16:46:49.7296244Z test adapters::docker::credentials::tests::keys_are_normalized ... ok
+2026-12-14T16:46:49.7297756Z test adapters::docker::credentials::tests::store_list_output_keeps_only_hosts ... ok
+2026-12-14T16:46:49.7311389Z test adapters::docker::dag::tests::compose_and_base_image_edges ... ok
+2026-12-14T16:46:49.7320327Z test adapters::docker::dag::tests::cycles_are_broken_and_reported ... ok
+2026-12-14T16:46:49.7321443Z test adapters::docker::dag::tests::from_lines ... ok
+2026-12-14T16:46:49.7322327Z test adapters::docker::reference::tests::branches_are_normalized ... ok
+2026-12-14T16:46:49.7323768Z test adapters::docker::reference::tests::default_tags_follow_d2 ... ok
+2026-12-14T16:46:49.7325305Z test adapters::docker::reference::tests::images_and_repositories ... ok
+2026-12-14T16:46:49.7326468Z test adapters::docker::reference::tests::registry_hosts ... ok
+2026-12-14T16:46:49.7328553Z test adapters::docker::reference::tests::slugs_args_and_platforms ... ok
+2026-12-14T16:46:49.7329500Z test adapters::docker::reference::tests::tags_are_validated ... ok
+2026-12-14T16:46:49.7336131Z test adapters::docker::settings::tests::automatic_values_without_configuration ... ok
+2026-12-14T16:46:49.7337336Z test adapters::docker::settings::tests::memory_store_round_trip ... ok
+2026-12-14T16:46:49.7338392Z test adapters::docker::settings::tests::settings_are_validated ... ok
+2026-12-14T16:46:49.7342060Z test adapters::docker::settings::tests::ui_beats_toml_beats_detection ... ok
+2026-12-14T16:46:49.7366862Z test adapters::docker::credentials::tests::missing_config_and_local_registries ... ok
+2026-12-14T16:46:49.7369004Z test adapters::git::cli::tests::stashes_are_found_by_message ... ok
+2026-12-14T16:46:49.7372343Z test adapters::git::cli::tests::versions_are_parsed ... ok
+2026-12-14T16:46:49.7373182Z test adapters::git::cli::tests::git_is_detected ... ok
+2026-12-14T16:46:49.7373744Z test adapters::git::inspect::tests::missing_folder_is_reported ... ok
+2026-12-14T16:46:49.7374344Z test adapters::git::inspect::tests::remote_prefix_is_the_longest_match ... ok
+2026-12-14T16:46:49.7375418Z test adapters::github::tests::credentials_are_removed ... ok
+2026-12-14T16:46:49.7376771Z test adapters::github::tests::https_remotes ... ok
+2026-12-14T16:46:49.7378642Z test adapters::github::tests::links_encode_branch_names ... ok
+2026-12-14T16:46:49.7379996Z test adapters::github::tests::non_github_or_malformed_remotes ... ok
+2026-12-14T16:46:49.7388359Z test adapters::github::tests::ssh_remotes ... ok
+2026-12-14T16:46:49.7389560Z test discovery::config::tests::docker_keys_of_the_project ... ok
+2026-12-14T16:46:49.7390772Z test discovery::config::tests::invalid_files_report_an_error ... ok
+2026-12-14T16:46:49.7392059Z test discovery::config::tests::parses_the_documented_example ... ok
+2026-12-14T16:46:49.7393999Z test discovery::config::tests::unknown_keys_are_ignored_and_sections_optional ... ok
+2026-12-14T16:46:49.7396438Z test discovery::docker::tests::compose_names ... ok
+2026-12-14T16:46:49.7402312Z test discovery::config::tests::reads_from_directory ... ok
+2026-12-14T16:46:49.7403914Z test discovery::docker::tests::compose_services_with_build ... ok
+2026-12-14T16:46:49.7406142Z test discovery::docker::tests::compose_wins_over_plain_dockerfile ... ok
+2026-12-14T16:46:49.7408025Z test discovery::docker::tests::dockerfile_names ... ok
+2026-12-14T16:46:49.7412657Z test discovery::docker::tests::dockerfile_target_names_and_context ... ok
+2026-12-14T16:46:49.7414562Z test discovery::docker::tests::invalid_or_empty_compose ... ok
+2026-12-14T16:46:49.7416316Z test discovery::grouping_tests::exclusions_hide_repos_and_empty_manual_projects_stay ... ok
+2026-12-14T16:46:49.7428163Z test discovery::grouping_tests::archimede_toml_names_projects_and_declares_targets ... ok
+2026-12-14T16:46:49.7430661Z test discovery::grouping_tests::health_aggregates_and_branch_mismatch_warns ... ok
+2026-12-14T16:46:49.7434082Z test discovery::grouping_tests::invalid_config_is_reported_not_fatal ... ok
+2026-12-14T16:46:49.7435796Z test discovery::grouping_tests::merge_cycles_terminate ... ok
+2026-12-14T16:46:49.7456809Z test discovery::grouping_tests::moving_into_a_merged_project_follows_the_merge ... ok
+2026-12-14T16:46:49.7458362Z test discovery::grouping_tests::orphans_are_kept_and_reported ... ok
+2026-12-14T16:46:49.7459917Z test discovery::grouping_tests::override_name_beats_config_name ... ok
+2026-12-14T16:46:49.7461460Z test discovery::grouping_tests::r1_groups_siblings_and_r2_keeps_singles ... ok
+2026-12-14T16:46:49.7480315Z test discovery::grouping_tests::r3_monorepo_keeps_all_targets_on_one_service ... ok
+2026-12-14T16:46:49.7481953Z test discovery::grouping_tests::overrides_rename_move_merge_split_and_group ... ok
+2026-12-14T16:46:49.7483672Z test discovery::grouping_tests::r4_with_a_single_repo_only_names_it ... ok
+2026-12-14T16:46:49.7485485Z test discovery::grouping_tests::repos_directly_in_the_root_are_separate_projects ... ok
+2026-12-14T16:46:49.7487194Z test discovery::grouping_tests::r4_compose_groups_nested_repos_and_names_services ... ok
+2026-12-14T16:46:49.7488746Z test discovery::grouping_tests::root_that_is_itself_a_repo ... ok
+2026-12-14T16:46:49.7490118Z test discovery::pathkey::tests::parent_of_nested_key ... ok
+2026-12-14T16:46:49.7491526Z test discovery::pathkey::tests::relative_paths_use_forward_slashes ... ok
+2026-12-14T16:46:49.7492923Z test discovery::pathkey::tests::unix_paths_are_normalized ... ok
+2026-12-14T16:46:49.7494479Z test discovery::pathkey::tests::within_requires_a_component_boundary ... ok
+2026-12-14T16:46:49.7496329Z test discovery::scan::tests::invalid_pattern_is_reported ... ok
+2026-12-14T16:46:49.7497579Z test discovery::scan::tests::missing_root_is_a_warning ... ok
+2026-12-14T16:46:49.7498944Z test discovery::scan::tests::folders_with_compose_or_config_are_recorded ... ok
+2026-12-14T16:46:49.7500364Z test discovery::scan::tests::path_exclusions_and_relative_patterns ... ok
+2026-12-14T16:46:49.7501787Z test discovery::scan::tests::repo_files_find_dockerfiles_but_skip_noise ... ok
+2026-12-14T16:46:49.7512665Z test discovery::scan::tests::walk_finds_repos_and_respects_exclusions ... ok
+2026-12-14T16:46:49.7514065Z test discovery::watcher::tests::noise_is_recognized ... ok
+2026-12-14T16:46:49.7523889Z test discovery::watcher::tests::noise_is_relative_to_the_target ... ok
+2026-12-14T16:46:49.7536147Z test discovery::workspace::tests::classifies_watcher_paths ... ok
+2026-12-14T16:46:49.7537591Z test discovery::workspace::tests::names_colors_and_icons_are_validated ... ok
+2026-12-14T16:46:49.7565046Z test discovery::workspace::tests::user_exclusions_hide_structure_changes ... ok
+2026-12-14T16:46:49.7567009Z test engine::ai_ops::tests::denied_actions_become_one_warning ... ok
+2026-12-14T16:46:49.7568540Z test engine::ai_ops::tests::numstat_is_parsed ... ok
+2026-12-14T16:46:49.7570196Z test engine::ai_ops::tests::snapshots_report_changes ... ok
+2026-12-14T16:46:49.7571851Z test engine::ai_ops::tests::working_dir_is_the_common_ancestor ... ok
+2026-12-14T16:46:49.7610490Z test engine::ai_session::tests::sessions_are_saved_listed_and_interrupted ... ok
+2026-12-14T16:46:49.7615804Z test engine::clock::tests::dates_are_formatted_in_utc ... ok
+2026-12-14T16:46:49.7621075Z test engine::clock::tests::job_ids_are_unique_and_safe ... ok
+2026-12-14T16:46:49.7622614Z test engine::config::tests::backoff_is_exponential_with_jitter ... ok
+2026-12-14T16:46:49.7632015Z test engine::config::tests::config_file_overrides_defaults ... ok
+2026-12-14T16:46:49.7634329Z test engine::config::tests::defaults_follow_the_spec ... ok
+2026-12-14T16:46:49.7646356Z test engine::docker_ops::tests::secrets_never_reach_the_arguments ... ok
+2026-12-14T16:46:49.7672766Z test engine::journal::tests::jobs_round_trip ... ok
+2026-12-14T16:46:49.7703273Z test engine::journal::tests::open_errors_are_replaced_cleared_and_archived ... ok
+2026-12-14T16:46:49.7746508Z test engine::journal::tests::running_jobs_become_interrupted ... ok
+2026-12-14T16:46:49.7749989Z test engine::tests::cross_service_dependencies_become_step_edges ... ok
+2026-12-14T16:46:49.7856073Z test errors::docker::tests::base_image_not_found_is_not_retried ... ok
+2026-12-14T16:46:49.7882423Z test errors::docker::tests::buildkit_step_and_line ... ok
+2026-12-14T16:46:49.7905734Z test errors::docker::tests::go_durations ... ok
+2026-12-14T16:46:49.7921134Z test errors::docker::tests::header_from_the_final_summary_when_the_tail_is_short ... ok
+2026-12-14T16:46:49.7932247Z test errors::docker::tests::hub_style_push_errors ... ok
+2026-12-14T16:46:49.7934004Z test errors::git::tests::branch_names_are_validated ... ok
+2026-12-14T16:46:49.7936980Z test errors::git::tests::files_are_extracted_from_lists_and_conflicts ... ok
+2026-12-14T16:46:49.7939568Z test errors::git::tests::main_message_prefers_fatal_then_error ... ok
+2026-12-14T16:46:49.7941419Z test errors::git::tests::op_specific_rules ... ok
+2026-12-14T16:46:49.7944043Z test errors::git::tests::unknown_output_keeps_the_message ... ok
+2026-12-14T16:46:49.7945572Z test errors::report::tests::durations_are_readable ... ok
+2026-12-14T16:46:49.7946955Z test errors::report::tests::excerpt_centers_on_the_first_error ... ok
+2026-12-14T16:46:49.7948210Z test errors::report::tests::markdown_has_all_sections ... ok
+2026-12-14T16:46:49.7949568Z test errors::report::tests::markdown_shows_the_failed_step_and_line ... ok
+2026-12-14T16:46:49.7950879Z test errors::tests::codes_are_unique_and_well_formed ... ok
+2026-12-14T16:46:49.7952133Z test errors::tests::every_category_has_an_unknown_code ... ok
+2026-12-14T16:46:49.7953335Z test errors::tests::retryable_codes_follow_the_spec ... ok
+2026-12-14T16:46:49.7954448Z test errors::tests::unknown_code_is_never_lost ... ok
+2026-12-14T16:46:49.8397077Z test logs::redact::tests::authorization_headers_and_bearer_tokens_are_masked ... ok
+2026-12-14T16:46:49.8940895Z test logs::redact::tests::credentials_in_urls_are_masked ... ok
+2026-12-14T16:46:49.9366358Z test logs::redact::tests::github_tokens_are_masked ... ok
+2026-12-14T16:46:49.9639745Z test logs::redact::tests::literal_secrets_and_user_patterns ... ok
+2026-12-14T16:46:49.9916596Z test logs::redact::tests::ordinary_lines_are_untouched_and_not_copied ... ok
+2026-12-14T16:46:50.0672661Z test logs::redact::tests::sensitive_key_values_are_masked ... ok
+2026-12-14T16:46:50.1191234Z test logs::store::tests::finished_jobs_are_compressed_and_still_readable ... ok
+2026-12-14T16:46:50.2409109Z test logs::store::tests::lines_are_batched ... ok
+2026-12-14T16:46:50.2573719Z test logs::store::tests::lines_go_to_file_ring_and_subscribers ... ok
+2026-12-14T16:46:50.2718774Z test logs::store::tests::reports_are_redacted ... ok
+2026-12-14T16:46:50.3667266Z test logs::store::tests::retention_removes_old_then_largest_history ... ok
+2026-12-14T16:46:50.4074690Z test logs::store::tests::ring_buffer_keeps_the_last_lines_and_backlog_is_ordered ... ok
+2026-12-14T16:46:50.4208810Z test logs::store::tests::unsafe_ids_are_rejected ... ok
+2026-12-14T16:46:50.4210052Z test model::git::tests::clean_repo_is_idle ... ok
+2026-12-14T16:46:50.4211259Z test model::git::tests::dirty_and_behind_are_warnings ... ok
+2026-12-14T16:46:50.4213016Z test model::git::tests::unreadable_and_unknown ... ok
+2026-12-14T16:46:50.4215045Z test model::health::tests::aggregation_propagates_worst_state_and_proportion ... ok
+2026-12-14T16:46:50.4216534Z test model::health::tests::counts_track_every_state ... ok
+2026-12-14T16:46:50.4217669Z test model::health::tests::empty_node_is_idle ... ok
+2026-12-14T16:46:50.4218923Z test model::health::tests::own_reasons_raise_to_warning_but_not_above ... ok
+2026-12-14T16:46:50.4220138Z test model::health::tests::worst_follows_severity ... ok
+2026-12-14T16:46:50.4221378Z test model::overrides::tests::action_json_is_tagged_and_camel_case ... ok
+2026-12-14T16:46:50.4222789Z test model::overrides::tests::ids_round_trip ... ok
+2026-12-14T16:46:50.4223950Z test paths::tests::empty_override_falls_back_to_system_dirs ... ok
+2026-12-14T16:46:50.4227079Z test paths::tests::ensure_dirs_creates_all_directories ... ok
+2026-12-14T16:46:50.4228355Z test paths::tests::from_root_places_everything_under_the_root ... ok
+2026-12-14T16:46:50.4229599Z test paths::tests::override_wins_over_system_dirs ... ok
+2026-12-14T16:46:50.4230836Z test paths::tests::system_dirs_are_absolute_and_named_after_the_app ... ok
+2026-12-14T16:46:50.7265400Z test process::tests::cancellation_kills_the_tree ... ok
+2026-12-14T16:46:50.7266705Z test process::tests::display_quotes_only_when_needed ... ok
+2026-12-14T16:46:50.7289699Z test process::tests::exit_codes_and_stderr_are_reported ... ok
+2026-12-14T16:46:50.7294154Z test process::tests::missing_program_is_a_spawn_error ... ok
+2026-12-14T16:46:50.7310809Z test process::tests::output_is_streamed_line_by_line ... ok
+2026-12-14T16:46:51.3347171Z test process::tests::timeout_kills_the_tree ... ok
+2026-12-14T16:46:51.3376792Z test store::docker::tests::settings_round_trip_and_empty_ones_are_removed ... ok
+2026-12-14T16:46:51.3378591Z test store::migrations::tests::app_migrations_are_well_formed ... ok
+2026-12-14T16:46:51.3396054Z test store::migrations::tests::failing_migration_is_rolled_back ... ok
+2026-12-14T16:46:51.3418020Z test store::migrations::tests::fresh_database_reaches_latest_version ... ok
+2026-12-14T16:46:51.3445023Z test store::migrations::tests::migrating_twice_is_a_no_op ... ok
+2026-12-14T16:46:51.3454138Z test store::migrations::tests::new_migrations_are_applied_incrementally ... ok
+2026-12-14T16:46:51.3461069Z test store::migrations::tests::newer_schema_is_refused ... ok
+2026-12-14T16:46:51.3462477Z test store::migrations::tests::well_formedness_rejects_gaps_and_duplicates ... ok
+2026-12-14T16:46:51.3606525Z test store::tests::file_database_is_created_and_survives_reopening ... ok
+2026-12-14T16:46:51.3631456Z test store::tests::foreign_keys_are_enforced ... ok
+2026-12-14T16:46:51.3657267Z test store::tests::in_memory_database_is_fully_migrated ... ok
+2026-12-14T16:46:51.3691834Z test store::workspace::tests::overrides_round_trip_and_empty_ones_are_removed ... ok
+2026-12-14T16:46:51.3720522Z test store::workspace::tests::roots_round_trip ... ok
+2026-12-14T16:46:51.3749448Z test store::workspace::tests::scan_cache_round_trip_and_cascade ... ok
+2026-12-14T16:46:51.3763091Z test tools::tests::detect_reports_every_tool ... ok
+2026-12-14T16:46:51.3764123Z test tools::tests::docker_host_forms ... ok
+2026-12-14T16:46:51.3769212Z test tools::tests::finds_executable_in_path_order ... ok
+2026-12-14T16:46:51.3771319Z test tools::tests::missing_executable_is_none ... ok
+2026-12-14T16:46:51.3774139Z test tools::tests::non_executable_file_is_ignored ... ok
+2026-12-14T16:46:52.4909769Z test discovery::watcher::tests::heavy_directories_never_reach_the_handler ... ok
+2026-12-14T16:46:52.4910722Z 
+2026-12-14T16:46:52.4911131Z failures:
+2026-12-14T16:46:52.4911493Z 
+2026-12-14T16:46:52.4912196Z ---- adapters::ai::stream::tests::collector_renders_readable_lines stdout ----
+2026-12-14T16:46:52.4912888Z 
+2026-12-14T16:46:52.4914105Z thread 'adapters::ai::stream::tests::collector_renders_readable_lines' (6061) panicked at crates/archimede-core/src/adapters/ai/stream.rs:571:9:
+2026-12-14T16:46:52.4916357Z assertion failed: lines.iter().any(|(_, t)| t == "→ read_file nota.txt")
+2026-12-14T16:46:52.4917831Z note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-14T16:46:52.4918541Z 
+2026-12-14T16:46:52.4919171Z ---- adapters::ai::stream::tests::real_analysis_stream_is_parsed stdout ----
+2026-12-14T16:46:52.4919885Z 
+2026-12-14T16:46:52.4921151Z thread 'adapters::ai::stream::tests::real_analysis_stream_is_parsed' (6065) panicked at crates/archimede-core/src/adapters/ai/stream.rs:543:9:
+2026-12-14T16:46:52.4922940Z [1m[91merror[0m: test failed, to rerun pass `-p archimede-core --lib`
+2026-12-14T16:46:52.4923665Z assertion failed: events.iter().any(|e|
+2026-12-14T16:46:52.4925107Z         matches!(e, StreamEvent::ToolStarted { name, target: Some(t), .. } if
+2026-12-14T16:46:52.4926109Z             name == "read_file" && t == "nota.txt"))
+2026-12-14T16:46:52.4926641Z 
+2026-12-14T16:46:52.4926794Z 
+2026-12-14T16:46:52.4927086Z failures:
+2026-12-14T16:46:52.4927808Z     adapters::ai::stream::tests::collector_renders_readable_lines
+2026-12-14T16:46:52.4928799Z     adapters::ai::stream::tests::real_analysis_stream_is_parsed
+2026-12-14T16:46:52.4929404Z 
+2026-12-14T16:46:52.4930202Z test result: FAILED. 169 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.77s
+2026-12-14T16:46:52.4930996Z 
+2026-12-14T16:46:52.5056913Z ##[error]Process completed with exit code 101.
+2026-12-14T16:46:52.5069720Z ##[debug]Finishing: Test Rust
+2026-12-14T16:46:52.5089506Z ##[debug]Evaluating condition for step: 'Test Docker (registry:2 locale)'
+2026-12-14T16:46:52.5091824Z ##[debug]Evaluating: (success() && (runner.os == 'Linux'))
+2026-12-14T16:46:52.5092575Z ##[debug]Evaluating And:
+2026-12-14T16:46:52.5092975Z ##[debug]..Evaluating success:
+2026-12-14T16:46:52.5093405Z ##[debug]..=> false
+2026-12-14T16:46:52.5093739Z ##[debug]=> false
+2026-12-14T16:46:52.5095134Z ##[debug]Expanded: (false && (runner['os'] == 'Linux'))
+2026-12-14T16:46:52.5095653Z ##[debug]Result: false
+2026-12-14T16:46:52.5101492Z ##[debug]Evaluating condition for step: 'Binding TypeScript aggiornati'
+2026-12-14T16:46:52.5102814Z ##[debug]Evaluating: success()
+2026-12-14T16:46:52.5103211Z ##[debug]Evaluating success:
+2026-12-14T16:46:52.5103624Z ##[debug]=> false
+2026-12-14T16:46:52.5104003Z ##[debug]Result: false
+2026-12-14T16:46:52.5130313Z ##[debug]Evaluating condition for step: 'Post Run Swatinem/rust-cache@v2'
+2026-12-14T16:46:52.5132070Z ##[debug]Evaluating: (success() || (env.CACHE_ON_FAILURE == 'true'))
+2026-12-14T16:46:52.5132601Z ##[debug]Evaluating Or:
+2026-12-14T16:46:52.5132963Z ##[debug]..Evaluating success:
+2026-12-14T16:46:52.5133352Z ##[debug]..=> false
+2026-12-14T16:46:52.5133711Z ##[debug]..Evaluating Equal:
+2026-12-14T16:46:52.5134081Z ##[debug]....Evaluating Index:
+2026-12-14T16:46:52.5134434Z ##[debug]......Evaluating env:
+2026-12-14T16:46:52.5135023Z ##[debug]......=> Object
+2026-12-14T16:46:52.5135418Z ##[debug]......Evaluating String:
+2026-12-14T16:46:52.5135830Z ##[debug]......=> 'CACHE_ON_FAILURE'
+2026-12-14T16:46:52.5137716Z ##[debug]....=> 'false'
+2026-12-14T16:46:52.5138115Z ##[debug]....Evaluating String:
+2026-12-14T16:46:52.5138484Z ##[debug]....=> 'true'
+2026-12-14T16:46:52.5138824Z ##[debug]..=> false
+2026-12-14T16:46:52.5139163Z ##[debug]=> false
+2026-12-14T16:46:52.5139752Z ##[debug]Expanded: (false || ('false' == 'true'))
+2026-12-14T16:46:52.5140213Z ##[debug]Result: false
+2026-12-14T16:46:52.5145743Z ##[debug]Evaluating condition for step: 'Post Run actions/setup-node@v7'
+2026-12-14T16:46:52.5147095Z ##[debug]Evaluating: success()
+2026-12-14T16:46:52.5147495Z ##[debug]Evaluating success:
+2026-12-14T16:46:52.5147892Z ##[debug]=> false
+2026-12-14T16:46:52.5148267Z ##[debug]Result: false
+2026-12-14T16:46:52.5153262Z ##[debug]Evaluating condition for step: 'Post Run actions/checkout@v7'
+2026-12-14T16:46:52.5155579Z ##[debug]Evaluating: always()
+2026-12-14T16:46:52.5155990Z ##[debug]Evaluating always:
+2026-12-14T16:46:52.5156803Z ##[debug]=> true
+2026-12-14T16:46:52.5157210Z ##[debug]Result: true
+2026-12-14T16:46:52.5157752Z ##[debug]Starting: Post Run actions/checkout@v7
+2026-12-14T16:46:52.5199534Z ##[debug]Loading inputs
+2026-12-14T16:46:52.5200873Z ##[debug]Evaluating: github.repository
+2026-12-14T16:46:52.5201470Z ##[debug]Evaluating Index:
+2026-12-14T16:46:52.5201823Z ##[debug]..Evaluating github:
+2026-12-14T16:46:52.5202135Z ##[debug]..=> Object
+2026-12-14T16:46:52.5202409Z ##[debug]..Evaluating String:
+2026-12-14T16:46:52.5202763Z ##[debug]..=> 'repository'
+2026-12-14T16:46:52.5203160Z ##[debug]=> 'acme/shop'
+2026-12-14T16:46:52.5203500Z ##[debug]Result: 'acme/shop'
+2026-12-14T16:46:52.5205648Z ##[debug]Evaluating: github.token
+2026-12-14T16:46:52.5205994Z ##[debug]Evaluating Index:
+2026-12-14T16:46:52.5206268Z ##[debug]..Evaluating github:
+2026-12-14T16:46:52.5206556Z ##[debug]..=> Object
+2026-12-14T16:46:52.5206810Z ##[debug]..Evaluating String:
+2026-12-14T16:46:52.5207083Z ##[debug]..=> 'token'
+2026-12-14T16:46:52.5209909Z ##[debug]=> '***'
+2026-12-14T16:46:52.5232895Z ##[debug]Result: '***'
+2026-12-14T16:46:52.5247438Z ##[debug]Loading env
+2026-12-14T16:46:52.5252017Z Post job cleanup.
+2026-12-14T16:46:52.6266200Z ##[debug]Getting git version
+2026-12-14T16:46:52.6305566Z [command]/usr/bin/git version
+2026-12-14T16:46:52.6386173Z git version 2.56.1
+2026-12-14T16:46:52.6407044Z ##[debug]0
+2026-12-14T16:46:52.6415766Z ##[debug]git version 2.56.1
+2026-12-14T16:46:52.6416231Z ##[debug]
+2026-12-14T16:46:52.6436532Z ##[debug]Set git useragent to: git/2.56.1 (github-actions-checkout) actions_orchestration_id/efea39b5-dfd5-8fad-8afe-eb726e336f0f.check.Linux_ubuntu-latest
+2026-12-14T16:46:52.6454984Z ::add-mask::***
+2026-12-14T16:46:52.6477220Z Temporarily overriding HOME='/home/runner/work/_temp/443b2800-3e79-439f-be7d-ba82a3a4d83e' before making global git config changes
+2026-12-14T16:46:52.6496473Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-14T16:46:52.6498104Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Archimede/Archimede
+2026-12-14T16:46:52.6499535Z ##[debug]0
+2026-12-14T16:46:52.6500304Z ##[debug]
+2026-12-14T16:46:52.6500944Z Removing SSH command configuration
+2026-12-14T16:46:52.6502097Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-14T16:46:52.6549601Z ##[debug]1
+2026-12-14T16:46:52.6595989Z ##[debug]
+2026-12-14T16:46:52.6605308Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-14T16:46:52.7104553Z ##[debug]0
+2026-12-14T16:46:52.7123343Z ##[debug]
+2026-12-14T16:46:52.7188872Z Removing HTTP extra header
+2026-12-14T16:46:52.7217758Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-14T16:46:52.7257189Z ##[debug]1
+2026-12-14T16:46:52.7275519Z ##[debug]
+2026-12-14T16:46:52.7326999Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-14T16:46:52.7648321Z ##[debug]0
+2026-12-14T16:46:52.7671582Z ##[debug]
+2026-12-14T16:46:52.7725983Z Removing includeIf entries pointing to credentials config files
+2026-12-14T16:46:52.7750584Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-14T16:46:52.7751712Z includeif.gitdir:/home/runner/work/Archimede/Archimede/.git.path
+2026-12-14T16:46:52.7752676Z includeif.gitdir:/home/runner/work/Archimede/Archimede/.git/worktrees/*.path
+2026-12-14T16:46:52.7753475Z includeif.gitdir:/github/workspace/.git.path
+2026-12-14T16:46:52.7754657Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-14T16:46:52.7755932Z ##[debug]0
+2026-12-14T16:46:52.7756804Z ##[debug]includeif.gitdir:/home/runner/work/Archimede/Archimede/.git.path
+2026-12-14T16:46:52.7757867Z ##[debug]includeif.gitdir:/home/runner/work/Archimede/Archimede/.git/worktrees/*.path
+2026-12-14T16:46:52.7759073Z ##[debug]includeif.gitdir:/github/workspace/.git.path
+2026-12-14T16:46:52.7759876Z ##[debug]includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-14T16:46:52.7760525Z ##[debug]
+2026-12-14T16:46:52.7761265Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/Archimede/Archimede/.git.path
+2026-12-14T16:46:52.7826534Z /home/runner/work/_temp/git-credentials-54ade762-4109-4898-8a6c-d59b08270765.config
+2026-12-14T16:46:52.7828697Z ##[debug]0
+2026-12-14T16:46:52.7841972Z ##[debug]/home/runner/work/_temp/git-credentials-54ade762-4109-4898-8a6c-d59b08270765.config
+2026-12-14T16:46:52.7842851Z ##[debug]
+2026-12-14T16:46:52.7865339Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/Archimede/Archimede/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-54ade762\-4109\-4898\-8a6c\-d59b08270765\.config
+2026-12-14T16:46:52.7945770Z ##[debug]0
+2026-12-14T16:46:52.7947064Z ##[debug]
+2026-12-14T16:46:52.7954357Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/Archimede/Archimede/.git/worktrees/*.path
+2026-12-14T16:46:52.8010237Z /home/runner/work/_temp/git-credentials-54ade762-4109-4898-8a6c-d59b08270765.config
+2026-12-14T16:46:52.8023210Z ##[debug]0
+2026-12-14T16:46:52.8024943Z ##[debug]/home/runner/work/_temp/git-credentials-54ade762-4109-4898-8a6c-d59b08270765.config
+2026-12-14T16:46:52.8025911Z ##[debug]
+2026-12-14T16:46:52.8029834Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/Archimede/Archimede/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-54ade762\-4109\-4898\-8a6c\-d59b08270765\.config
+2026-12-14T16:46:52.8107090Z ##[debug]0
+2026-12-14T16:46:52.8116133Z ##[debug]
+2026-12-14T16:46:52.8140843Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-14T16:46:52.8154925Z /github/runner_temp/git-credentials-54ade762-4109-4898-8a6c-d59b08270765.config
+2026-12-14T16:46:52.8156455Z ##[debug]0
+2026-12-14T16:46:52.8157886Z ##[debug]/github/runner_temp/git-credentials-54ade762-4109-4898-8a6c-d59b08270765.config
+2026-12-14T16:46:52.8158729Z ##[debug]
+2026-12-14T16:46:52.8160635Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-54ade762\-4109\-4898\-8a6c\-d59b08270765\.config
+2026-12-14T16:46:52.8195164Z ##[debug]0
+2026-12-14T16:46:52.8196148Z ##[debug]
+2026-12-14T16:46:52.8200052Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-14T16:46:52.8230771Z /github/runner_temp/git-credentials-54ade762-4109-4898-8a6c-d59b08270765.config
+2026-12-14T16:46:52.8232219Z ##[debug]0
+2026-12-14T16:46:52.8233511Z ##[debug]/github/runner_temp/git-credentials-54ade762-4109-4898-8a6c-d59b08270765.config
+2026-12-14T16:46:52.8234361Z ##[debug]
+2026-12-14T16:46:52.8237445Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-54ade762\-4109\-4898\-8a6c\-d59b08270765\.config
+2026-12-14T16:46:52.8270728Z ##[debug]0
+2026-12-14T16:46:52.8276382Z ##[debug]
+2026-12-14T16:46:52.8278103Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-14T16:46:52.8581438Z ##[debug]0
+2026-12-14T16:46:52.8582427Z ##[debug]
+2026-12-14T16:46:52.8583929Z Removing credentials config '/home/runner/work/_temp/git-credentials-54ade762-4109-4898-8a6c-d59b08270765.config'
+2026-12-14T16:46:52.8595181Z ##[debug]Skipping removal of credentials config '/github/runner_temp/git-credentials-54ade762-4109-4898-8a6c-d59b08270765.config' - not under RUNNER_TEMP
+2026-12-14T16:46:52.8597228Z ##[debug]Unsetting HOME override
+2026-12-14T16:46:52.8690958Z ##[debug]Node Action run completed with exit code 0
+2026-12-14T16:46:52.8694073Z ##[debug]Finishing: Post Run actions/checkout@v7
+2026-12-14T16:46:52.8756004Z ##[debug]Starting: Complete job
+2026-12-14T16:46:52.8758077Z Uploading runner diagnostic logs
+2026-12-14T16:46:52.8773293Z ##[debug]Starting diagnostic file upload.
+2026-12-14T16:46:52.8773656Z ##[debug]Setting up diagnostic log folders.
+2026-12-14T16:46:52.8775819Z ##[debug]Creating diagnostic log files folder.
+2026-12-14T16:46:52.8788616Z ##[debug]Copying 1 worker diagnostic logs.
+2026-12-14T16:46:52.8802155Z ##[debug]Copying 1 runner diagnostic logs.
+2026-12-14T16:46:52.8805639Z ##[debug]Zipping diagnostic files.
+2026-12-14T16:46:52.8905629Z ##[debug]Uploading diagnostic metadata file.
+2026-12-14T16:46:52.8927364Z ##[debug]Diagnostic file upload complete.
+2026-12-14T16:46:52.8927957Z Completed runner diagnostic log upload
+2026-12-14T16:46:52.8928269Z Cleaning up orphan processes
+2026-12-14T16:46:52.9487156Z ##[debug]Finishing: Complete job
+2026-12-14T16:46:52.9532913Z ##[debug]Finishing: Controlli (Linux)

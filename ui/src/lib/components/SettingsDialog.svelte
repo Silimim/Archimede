@@ -7,6 +7,8 @@
   import { t, type MessageKey } from '../i18n';
   import { AI_TIMEOUT_MAX, AI_TIMEOUT_MIN, clampTimeout } from '../ai';
   import { ai } from '../stores/ai.svelte';
+  import { clockTime } from '../github';
+  import { github } from '../stores/github.svelte';
   import { settings, type MotionPreference, type ThemePreference } from '../stores/settings.svelte';
   import { ui } from '../stores/ui.svelte';
   import { workspace } from '../stores/workspace.svelte';
@@ -47,6 +49,27 @@
 
   const decision = $derived(glass.decision);
   const stats = $derived(glass.stats);
+
+  /** Token inserito: resta solo nel campo finché non viene salvato nel keyring. */
+  let token = $state('');
+  const auth = $derived(github.auth);
+
+  async function saveToken(): Promise<void> {
+    const value = token.trim();
+    if (value === '') return;
+    const r = await github.setToken(value);
+    token = '';
+    if (r.ok && r.data.authenticated && !r.data.error) {
+      ui.notify(t('settings.ghTokenSavedToast', { login: r.data.login ?? '?' }), 'success');
+    } else if (!r.ok) {
+      ui.notify(t('settings.saveFailed'), 'error', r.error.message);
+    }
+  }
+
+  async function removeToken(): Promise<void> {
+    const r = await github.setToken(null);
+    if (!r.ok) ui.notify(t('settings.saveFailed'), 'error', r.error.message);
+  }
 
   async function setDepth(id: number, depth: number): Promise<void> {
     const root = workspace.tree?.roots.find((r) => r.root.id === id);
@@ -324,6 +347,75 @@
           </span>
         </label>
       </details>
+    </section>
+
+    <section aria-labelledby="set-gh">
+      <h3 id="set-gh">GitHub</h3>
+      <p class="hint" role="status">
+        {#if github.authState === 'ok' && auth}
+          {t(
+            auth.source === 'keyring' ? 'settings.ghConnectedKeyring' : 'settings.ghConnectedCli',
+            {
+              login: auth.login ?? '?',
+            },
+          )}
+        {:else if github.authState === 'error' && auth?.error}
+          <span class="danger">{auth.error.message}</span>
+        {:else if github.authState === 'missing'}
+          {auth?.ghFound ? t('settings.ghNoLogin') : t('settings.ghMissing')}
+        {:else}
+          {t('settings.ghChecking')}
+        {/if}
+      </p>
+      {#if auth?.rate}
+        <p class="hint">
+          {t('settings.ghRate', { remaining: auth.rate.remaining, limit: auth.rate.limit })}
+          {#if auth.rate.resetAt != null}
+            · {t('settings.ghRateReset', { time: clockTime(auth.rate.resetAt) })}
+          {/if}
+        </p>
+      {/if}
+      <label class="field">
+        <span>{t('settings.ghToken')}</span>
+        <input
+          type="password"
+          autocomplete="off"
+          spellcheck="false"
+          bind:value={token}
+          placeholder={auth?.keyringToken ? t('settings.ghTokenStored') : 'github_pat_…'}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void saveToken();
+            }
+          }}
+        />
+      </label>
+      <p class="hint">{t('settings.ghTokenHelp')}</p>
+      <div class="row">
+        <Button
+          size="sm"
+          disabled={token.trim() === '' || github.checking}
+          loading={github.checking && token.trim() !== ''}
+          onclick={saveToken}
+        >
+          {t('settings.ghTokenSave')}
+        </Button>
+        {#if auth?.keyringToken}
+          <Button size="sm" variant="ghost" icon="trash" onclick={removeToken}>
+            {t('settings.ghTokenRemove')}
+          </Button>
+        {/if}
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="refresh"
+          loading={github.checking && token.trim() === ''}
+          onclick={() => github.recheck()}
+        >
+          {t('settings.ghRecheck')}
+        </Button>
+      </div>
     </section>
 
     {#if workspace.appInfo}

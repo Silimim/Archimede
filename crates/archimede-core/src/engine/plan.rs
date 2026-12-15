@@ -527,6 +527,7 @@ pub fn plan_operation(
             Operation::Ai { .. } | Operation::AiDiscard { .. } => {
                 ServiceDraft::new(service).noop("pianificato dal preflight AI")
             }
+            Operation::GithubCi { import } => plan_github_ci(service, import),
         })
         .collect();
     assemble(
@@ -538,6 +539,28 @@ pub fn plan_operation(
         Vec::new(),
         HashMap::new(),
         None,
+    )
+}
+
+/// Import di un run di CI fallito: nessun controllo sul repository locale (si legge solo
+/// GitHub).
+fn plan_github_ci(service: &ServiceRef, import: &super::model::CiImport) -> ServiceDraft {
+    let workflows: Vec<String> = import
+        .runs
+        .iter()
+        .map(|r| format!("{} #{}", r.workflow, r.number))
+        .collect();
+    ServiceDraft::new(service).run(
+        format!("log dei job falliti di {}", workflows.join(", ")),
+        vec![PlannedStep {
+            label: format!("CI GitHub · {}", workflows.join(", ")),
+            action: StepAction::GithubCi {
+                import: Box::new(import.clone()),
+            },
+            after_previous: false,
+            key: None,
+            needs: Vec::new(),
+        }],
     )
 }
 

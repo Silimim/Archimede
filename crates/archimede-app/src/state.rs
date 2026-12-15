@@ -17,6 +17,7 @@ use tauri_specta::Event;
 use tokio_util::sync::CancellationToken;
 
 use crate::events::{AiSessionChanged, JobFinished, JobUpdated, NodeHealthChanged, TreeChanged};
+use crate::github::Github;
 
 /// Il core inizializzato, oppure il motivo per cui non è stato possibile farlo.
 ///
@@ -40,6 +41,8 @@ pub struct Core {
     /// Handle dell'app, disponibile dopo il `setup` di Tauri: serve per emettere gli
     /// eventi del workspace verso la UI.
     pub app: Arc<OnceLock<AppHandle>>,
+    /// GitHub: autenticazione e monitor della CI (Fase 6).
+    pub github: Arc<Github>,
 }
 
 /// Lavoro sul workspace chiesto dall'engine, eseguito in ordine su un thread dedicato
@@ -84,8 +87,15 @@ impl CoreState {
         };
 
         let app: Arc<OnceLock<AppHandle>> = Arc::new(OnceLock::new());
+        let github_slot: Arc<OnceLock<Arc<Github>>> = Arc::new(OnceLock::new());
         let sink_app = Arc::clone(&app);
+        let sink_github = Arc::clone(&github_slot);
         let sink = Arc::new(move |event: WorkspaceEvent| {
+            // Branch, HEAD o servizi possono essere cambiati: GitHub ricalcola cosa
+            // controllare (su un suo thread).
+            if let Some(github) = sink_github.get() {
+                github.refresh_targets();
+            }
             let Some(handle) = sink_app.get() else {
                 return;
             };
@@ -106,6 +116,8 @@ impl CoreState {
             }
         };
         let engine = open_engine(&paths, &workspace, &app);
+        let github = Github::start(&workspace, engine.as_ref().ok().cloned(), Arc::clone(&app));
+        let _ = github_slot.set(Arc::clone(&github));
         let state = Self::Ready(Core {
             paths,
             db,
@@ -114,6 +126,7 @@ impl CoreState {
             log_subscriptions: Mutex::default(),
             next_subscription: AtomicU32::new(1),
             app,
+            github,
         });
         (state, guard)
     }

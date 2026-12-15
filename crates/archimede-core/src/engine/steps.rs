@@ -115,6 +115,12 @@ pub enum StepAction {
         /// Sessione.
         session_id: String,
     },
+    /// Scarica i log dei job falliti di uno o più run di GitHub Actions e fallisce con
+    /// `GH_CI_FAILED` (l'errore diventa analizzabile come gli altri, Fase 6).
+    GithubCi {
+        /// Repository e run.
+        import: Box<super::model::CiImport>,
+    },
 }
 
 impl StepAction {
@@ -124,6 +130,7 @@ impl StepAction {
             Self::DockerBuild { .. } => Resource::DockerBuild,
             Self::DockerPush { .. } => Resource::DockerPush,
             Self::AiSession { .. } => Resource::Ai,
+            Self::GithubCi { .. } => Resource::Github,
             _ => Resource::Git,
         }
     }
@@ -138,7 +145,7 @@ impl StepAction {
                 mode: crate::adapters::ai::AiMode::Analyze,
                 ..
             } => RepoAccess::Shared,
-            Self::DockerPush { .. } => RepoAccess::None,
+            Self::DockerPush { .. } | Self::GithubCi { .. } => RepoAccess::None,
             _ => RepoAccess::Exclusive,
         }
     }
@@ -153,6 +160,7 @@ impl StepAction {
             Self::DockerBuild { .. } => "docker_build",
             Self::DockerPush { .. } => "docker_push",
             Self::AiSession { .. } | Self::AiDiscard { .. } => "ai",
+            Self::GithubCi { .. } => "github_ci",
         }
     }
 
@@ -172,6 +180,7 @@ impl StepAction {
             Self::GitRestoreStash { .. } => &["git_stash"],
             Self::DockerBuild { .. } => &["docker_build"],
             Self::DockerPush { .. } => &["docker_push"],
+            Self::GithubCi { .. } => &["github_ci"],
             Self::AiSession { .. } | Self::AiDiscard { .. } => &[],
         }
     }
@@ -339,7 +348,10 @@ impl JobRecord {
                 })
                 .collect(),
             followups: self.followups.clone(),
-            can_retry_failed: terminal && counts.failed > 0,
+            // Un run di CI si riesegue da GitHub, non da qui.
+            can_retry_failed: terminal
+                && counts.failed > 0
+                && self.kind() != OperationKind::GithubCi,
             can_resume: terminal
                 && (counts.interrupted + counts.cancelled > 0)
                 && self
