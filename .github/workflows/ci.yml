@@ -158,13 +158,18 @@ jobs:
         env:
           E2E_TMP: ${{ runner.temp }}/e2e
           E2E_DRIVER_LOG: ${{ runner.temp }}/e2e/msedgedriver.log
-        run: npm run e2e
+        run: |
+          # msedgedriver non funziona sotto LocalSystem: nel log l'account del job.
+          whoami
+          [System.IO.Path]::GetTempPath()
+          npm run e2e
 
       - name: E2E (Linux, xvfb)
         if: runner.os == 'Linux'
         env:
           E2E_TMP: ${{ runner.temp }}/e2e
-        run: xvfb-run --auto-servernum npm run e2e
+        # Il default di xvfb-run è 1280x1024 a 8 bit: WebKitGTK vuole un visual a 24 bit.
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" npm run e2e
 
       - name: Log dell'app (se gli E2E falliscono)
         if: failure()

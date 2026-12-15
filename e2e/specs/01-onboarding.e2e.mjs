@@ -10,7 +10,11 @@ describe('Introduzione', () => {
     // Avanti è disabilitato finché non c'è una cartella.
     await expect(await button('Avanti', intro)).toBeDisabled();
     await (await button('Aggiungi cartella…', intro)).click();
-    await expect(intro.$('ul.roots')).toHaveText(expect.stringContaining('ws'));
+    // Il percorso è troncato con ellissi: si controlla il testo del DOM, non quello visibile.
+    const roots = intro.$('ul.roots');
+    await browser.waitUntil(async () => /ws/.test(await roots.getProperty('textContent')), {
+      timeoutMsg: 'la cartella radice non compare nell’elenco',
+    });
 
     await (await button('Avanti', intro)).click();
     await expect(intro).toHaveText(expect.stringContaining('Trovati 2 progetti con 3 servizi'));
