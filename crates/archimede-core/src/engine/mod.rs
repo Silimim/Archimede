@@ -792,6 +792,18 @@ impl Engine {
                 dirty,
                 policy,
             } => simple(node_id, Operation::Pull { dirty: *dirty }, "Pull", *policy),
+            JobRequest::Push {
+                node_id,
+                set_upstream,
+                policy,
+            } => simple(
+                node_id,
+                Operation::Push {
+                    set_upstream: *set_upstream,
+                },
+                "Git push",
+                *policy,
+            ),
             JobRequest::SwitchBranch {
                 node_id,
                 branch,
@@ -1026,7 +1038,12 @@ fn rollback_target(step: &StepRecord, switch_back: bool) -> RollbackTarget {
 fn placeholder_action(operation: &Operation) -> StepAction {
     match operation {
         Operation::Fetch => StepAction::GitFetch,
-        Operation::Pull { .. } => StepAction::GitPull,
+        Operation::Pull { .. } => StepAction::GitPull { stash: None },
+        Operation::Push { set_upstream } => StepAction::GitPush {
+            remote: String::new(),
+            branch: String::new(),
+            set_upstream: *set_upstream,
+        },
         Operation::SwitchBranch { branch, .. } => StepAction::GitSwitch {
             branch: branch.clone(),
             mode: SwitchMode::Local,
@@ -1067,6 +1084,7 @@ fn placeholder_label(operation: &Operation) -> String {
     match operation {
         Operation::Fetch => "Fetch".into(),
         Operation::Pull { .. } => "Pull".into(),
+        Operation::Push { .. } => "Git push".into(),
         Operation::SwitchBranch { branch, .. } => format!("Cambio branch → {branch}"),
         Operation::Rollback { .. } => "Rollback".into(),
         Operation::RestoreStashes { .. } => "Ripristino stash".into(),

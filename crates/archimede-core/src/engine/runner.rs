@@ -725,7 +725,8 @@ async fn run_step(inner: Arc<Inner>, job: Arc<ActiveJob>, step_id: String) -> St
         };
         let result = match &step.action {
             StepAction::GitFetch
-            | StepAction::GitPull
+            | StepAction::GitPull { .. }
+            | StepAction::GitPush { .. }
             | StepAction::GitSwitch { .. }
             | StepAction::GitRestoreStash { .. } => git_ops::execute(&ctx, &step.action).await,
             StepAction::DockerBuild { .. } | StepAction::DockerPush { .. } => {

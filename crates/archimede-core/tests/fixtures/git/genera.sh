@@ -93,6 +93,18 @@ echo uno > a.txt && $G add . && $G commit -qm uno
 echo stash > a.txt && $G stash push -qm "archimede:auto:test" && echo altro > a.txt && $G commit -qam altro
 out=$($G stash pop 2>&1); code=$?
 { echo "# op: stash_pop"; echo "# exit: $code"; echo "# git: $(git --version)"; echo "# stream: stdout+stderr"; printf '%s\n' "$out"; } > "$OUT/GIT_STASH_CONFLICT__pop_conflict.txt"
+# push: il remote ha un commit che il clone non ha; poi un hook del server che rifiuta
+cd "$W" && $G init -q --bare remoto.git
+$G clone -q remoto.git pusher 2>/dev/null && cd pusher
+echo uno > a.txt && $G add . && $G commit -qm uno && $G push -q origin HEAD:refs/heads/main
+cd "$W" && $G clone -q -b main remoto.git altro && cd altro
+echo due > b.txt && $G add . && $G commit -qm due && $G push -q origin HEAD:refs/heads/main
+cd "$W/pusher" && echo tre > c.txt && $G add . && $G commit -qm tre
+save GIT_PUSH_REJECTED__fetch_first push $G push -- origin HEAD:refs/heads/main
+$G fetch -q origin && $G rebase -q origin/main
+printf '#!/bin/sh\necho "branch protetto: serve una pull request" >&2\nexit 1\n' > "$W/remoto.git/hooks/pre-receive"
+chmod +x "$W/remoto.git/hooks/pre-receive"
+save GIT_PUSH_DECLINED__pre_receive push $G push -- origin HEAD:refs/heads/main
 cd / && rm -rf "$W"
 # percorsi temporanei anonimizzati
 sed -i -E "s#$(printf '%s' "$W" | sed 's#[.]#\\.#g')#/tmp/fixture#g; s#C:/Users/[^/]+/AppData/Local/Temp/tmp\.[A-Za-z0-9]+#/tmp/fixture#g" "$OUT"/*.txt
