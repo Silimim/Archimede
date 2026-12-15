@@ -8,9 +8,12 @@ import {
   openDock,
   openMenu,
   waitForJob,
+  ready,
 } from '../helpers.mjs';
 
 describe('Job git', () => {
+  before(ready);
+
   it('Fetch su un progetto: anteprima, esecuzione e riepilogo nel dock', async () => {
     const m = await openMenu('negozio');
     await menuItem(m, 'Fetch / Pull').click();

@@ -110,8 +110,9 @@ jobs:
         include:
           - name: Windows
             os: windows-latest
+          # D3: Ubuntu 24.04 LTS (su 26.04 il driver si chiama webkitgtk-webdriver).
           - name: Linux
-            os: ubuntu-latest
+            os: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 

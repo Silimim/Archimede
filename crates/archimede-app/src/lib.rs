@@ -174,10 +174,19 @@ pub fn run() {
     });
 }
 
+/// La webview è pilotata da un driver WebDriver (E2E): msedgedriver sceglie la cartella dati
+/// di WebView2 e vi cerca `DevToolsActivePort`, quindi l'app non deve imporne un'altra.
+fn driven_by_webdriver() -> bool {
+    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    set("WEBVIEW2_USER_DATA_FOLDER")
+        || std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
+            .is_ok_and(|args| args.contains("--remote-debugging"))
+}
+
 /// Crea la finestra principale (in configurazione ha `create: false`). Con
 /// `ARCHIMEDE_HOME` impostata (sviluppo, test, E2E) anche i dati della webview
 /// (localStorage: preferenze, introduzione) stanno lì dentro, invece che nella cartella
-/// condivisa con l'app installata.
+/// condivisa con l'app installata; sotto un driver WebDriver la cartella la sceglie il driver.
 fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     let Some(config) = app
         .config()
@@ -192,7 +201,10 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
     let isolated =
         std::env::var_os(archimede_core::paths::HOME_ENV_VAR).is_some_and(|v| !v.is_empty());
-    if isolated && let Ok(paths) = archimede_core::AppPaths::resolve() {
+    if isolated
+        && !driven_by_webdriver()
+        && let Ok(paths) = archimede_core::AppPaths::resolve()
+    {
         window = window.data_directory(paths.data_dir().join("webview"));
     }
     window.build()?;

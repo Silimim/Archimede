@@ -8,9 +8,12 @@ import {
   openDock,
   openMenu,
   waitForJob,
+  ready,
 } from '../helpers.mjs';
 
 describe('Report dell’errore e pannello AI', () => {
+  before(ready);
+
   it('un fetch fallito produce un report con codice stabile', async () => {
     const m = await openMenu('blog');
     await menuItem(m, 'Fetch / Pull').click();

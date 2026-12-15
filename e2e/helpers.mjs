@@ -23,6 +23,28 @@ export async function button(text, scope) {
   return el;
 }
 
+/**
+ * Attende l'app pronta. Ogni specifica è una nuova sessione WebDriver con dati della webview
+ * nuovi: l'introduzione può ricomparire anche se le cartelle radice sono già nel database
+ * della home, e in quel caso si salta.
+ */
+export async function ready() {
+  const intro = dialog('Benvenuto in Archimede');
+  const anyBubble = $('button.bubble');
+  await browser.waitUntil(
+    async () => (await intro.isDisplayed()) || (await anyBubble.isDisplayed()),
+    {
+      timeout: 30000,
+      timeoutMsg: 'l’app non mostra né l’introduzione né la costellazione',
+    },
+  );
+  if (await intro.isDisplayed()) {
+    await (await button('Salta', intro)).click();
+    await intro.waitForDisplayed({ reverse: true });
+  }
+  await anyBubble.waitForDisplayed();
+}
+
 /** Bolla della costellazione il cui nome è `name`. */
 export function bubble(name) {
   return $(`button.bubble[aria-label^=${quote(`${name}.`)}]`);

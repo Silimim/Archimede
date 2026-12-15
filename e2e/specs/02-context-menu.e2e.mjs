@@ -9,9 +9,12 @@ import {
   menu,
   menuItem,
   openMenu,
+  ready,
 } from '../helpers.mjs';
 
 describe('Menu contestuale', () => {
+  before(ready);
+
   it('si apre con il tasto destro e mostra le azioni del progetto', async () => {
     const m = await openMenu('negozio');
     for (const label of [
