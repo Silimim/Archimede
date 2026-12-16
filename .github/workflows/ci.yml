@@ -179,6 +179,7 @@ jobs:
           if-no-files-found: ignore
           path: |
             ${{ runner.temp }}/e2e/**/home/**/logs/*
+            ${{ runner.temp }}/e2e/**/screenshots/*
             ${{ runner.temp }}/e2e/msedgedriver.log
 
   # Bundle installabili: build di release con LTO (lenta), quindi solo su main o a mano

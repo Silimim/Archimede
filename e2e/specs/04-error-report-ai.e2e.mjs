@@ -44,6 +44,7 @@ describe('Report dell’errore e pannello AI', () => {
     await diagnosis.waitForDisplayed({ timeout: 60000 });
     await expect(diagnosis).toHaveText(expect.stringContaining('Causa'));
     await expect(panel).toHaveText(expect.stringContaining('Completata'));
-    await (await button('Chiudi', panel)).click();
+    // «Chiudi» c'è anche nell'intestazione del dialog: si usa quello del piè di pagina.
+    await (await button('Chiudi', panel.$('footer'))).click();
   });
 });

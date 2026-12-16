@@ -29,14 +29,17 @@ describe('Menu contestuale', () => {
     const editor = menuItem(m, 'Apri nell’editor');
     await expect(editor).toHaveAttribute('aria-disabled', 'true');
     const reasonId = await editor.getAttribute('aria-describedby');
-    await expect($(`#${reasonId}`)).toHaveText(expect.stringContaining('editor'));
+    // L'id può iniziare con una cifra: niente selettore `#id`.
+    await expect($(`[id="${reasonId}"]`)).toHaveText(expect.stringContaining('editor'));
     await browser.keys('Escape');
     await m.waitForDisplayed({ reverse: true });
   });
 
   it('si apre da tastiera (Maiusc+F10) e si naviga con le frecce', async () => {
-    const target = bubble('negozio');
-    await target.click();
+    // Solo il focus, come con Tab: un clic entrerebbe nel progetto (ha due servizi) e la
+    // bolla di «blog» non sarebbe più a schermo per il test successivo.
+    const target = await bubble('negozio');
+    await browser.execute((el) => el.focus(), target);
     await browser.keys(['Shift', 'F10']);
     const m = menu('negozio');
     await m.waitForDisplayed();
@@ -64,8 +67,14 @@ describe('Menu contestuale', () => {
     m = await openMenu('Diario');
     await menuItem(m, 'Rinomina…').click();
     await rename.waitForDisplayed();
-    await rename.$('input').clearValue();
+    // Svuotato da tastiera: clearValue non genera l'evento input e il valore legato da
+    // Svelte resterebbe «Diario».
+    await rename.$('input').click();
+    await browser.keys(['Control', 'a']);
+    await browser.keys('Backspace');
+    await expect(rename.$('input')).toHaveValue('');
     await (await button('Conferma', rename)).click();
+    await rename.waitForDisplayed({ reverse: true });
     await expect(bubble('blog')).toBeDisplayed();
   });
 });
