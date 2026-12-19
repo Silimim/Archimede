@@ -1,9 +1,9 @@
 // Un job git reale (fetch da remote locali) dal menu contestuale fino al dock.
 import {
   $,
+  browser,
   button,
   dialog,
-  expect,
   menuItem,
   openDock,
   openMenu,
@@ -28,6 +28,11 @@ describe('Job git', () => {
     await openDock();
     const job = await waitForJob('Fetch · negozio', 'Completato');
     await job.click();
-    await expect($('section.detail')).toHaveText(expect.stringContaining('Riuscito'));
+    // Lo stato dei passi è troncato con ellissi: WebKitWebDriver non lo conta come testo
+    // visibile, quindi si legge il DOM.
+    const detail = $('section.detail');
+    await browser.waitUntil(async () => /Riuscito/.test(await detail.getProperty('textContent')), {
+      timeoutMsg: 'il riepilogo del job non mostra i passi riusciti',
+    });
   });
 });

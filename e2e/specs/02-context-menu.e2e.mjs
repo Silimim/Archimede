@@ -29,8 +29,12 @@ describe('Menu contestuale', () => {
     const editor = menuItem(m, 'Apri nell’editor');
     await expect(editor).toHaveAttribute('aria-disabled', 'true');
     const reasonId = await editor.getAttribute('aria-describedby');
-    // L'id può iniziare con una cifra: niente selettore `#id`.
-    await expect($(`[id="${reasonId}"]`)).toHaveText(expect.stringContaining('editor'));
+    // L'id può iniziare con una cifra: niente selettore `#id`. Il motivo è solo per le
+    // tecnologie assistive (`sr-only`): WebKitWebDriver non lo conta come testo visibile,
+    // quindi si legge il DOM.
+    const reason = $(`[id="${reasonId}"]`);
+    await expect(reason).toExist();
+    expect(await reason.getProperty('textContent')).toContain('editor');
     await browser.keys('Escape');
     await m.waitForDisplayed({ reverse: true });
   });
@@ -59,16 +63,17 @@ describe('Menu contestuale', () => {
     const rename = dialog('Nuovo nome');
     await rename.waitForDisplayed();
     const input = rename.$('input');
-    await input.setValue('Diario');
+    // Minuscolo: con WebKitWebDriver sotto xvfb le maiuscole arrivano senza Maiusc.
+    await input.setValue('diario');
     await (await button('Conferma', rename)).click();
     await rename.waitForDisplayed({ reverse: true });
-    await expect(bubble('Diario')).toBeDisplayed();
+    await expect(bubble('diario')).toBeDisplayed();
 
-    m = await openMenu('Diario');
+    m = await openMenu('diario');
     await menuItem(m, 'Rinomina…').click();
     await rename.waitForDisplayed();
     // Svuotato da tastiera: clearValue non genera l'evento input e il valore legato da
-    // Svelte resterebbe «Diario».
+    // Svelte resterebbe «diario».
     await rename.$('input').click();
     await browser.keys(['Control', 'a']);
     await browser.keys('Backspace');
