@@ -56,10 +56,13 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+        # L'id si prende dalla risposta della creazione: l'elenco delle release è
+        # eventualmente consistente e subito dopo non contiene ancora la bozza.
         run: |
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title "Archimede $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\" and .draft) | .id" | head -n 1)
+          git rev-parse --verify "refs/tags/$GITHUB_REF_NAME" > /dev/null
+          id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$GITHUB_REF_NAME" -f name="Archimede $VERSION" \
+            -F draft=true -F body=@"$RUNNER_TEMP/notes.md" --jq .id)
           test -n "$id"
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
