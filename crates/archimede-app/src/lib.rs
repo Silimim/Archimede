@@ -183,6 +183,20 @@ fn driven_by_webdriver() -> bool {
             .is_ok_and(|args| args.contains("--remote-debugging"))
 }
 
+/// Argomenti di WebView2 predefiniti di wry (niente mini menu e SmartScreen, autoplay
+/// libero) seguiti da `extra`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn webview2_args_with(extra: &str) -> String {
+    const WRY_DEFAULT: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+                               --autoplay-policy=no-user-gesture-required";
+    let extra = extra.trim();
+    if extra.is_empty() {
+        WRY_DEFAULT.to_owned()
+    } else {
+        format!("{WRY_DEFAULT} {extra}")
+    }
+}
+
 /// Crea la finestra principale (in configurazione ha `create: false`). Con
 /// `ARCHIMEDE_HOME` impostata (sviluppo, test, E2E) anche i dati della webview
 /// (localStorage: preferenze, introduzione) stanno lì dentro, invece che nella cartella
@@ -210,6 +224,14 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
             let value = std::env::var(name).unwrap_or_default();
             tracing::info!(name, value, "webview pilotata da WebDriver");
         }
+    }
+    // msedgedriver passa i suoi argomenti (`--remote-debugging-port=0`, `--enable-automation`)
+    // nella variabile d'ambiente, ma WebView2 li ignora se il processo è elevato (runner di
+    // GitHub: amministratore) e allora `DevToolsActivePort` non compare mai. Passati dall'API
+    // valgono sempre: si aggiungono ai default di wry, che `additional_browser_args` sostituisce.
+    #[cfg(windows)]
+    if driven && let Ok(extra) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        window = window.additional_browser_args(&webview2_args_with(&extra));
     }
     if isolated
         && !driven
@@ -242,6 +264,16 @@ fn start_workspace(workspace: archimede_core::discovery::Workspace) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webview2_args_keep_wry_defaults() {
+        assert_eq!(
+            webview2_args_with(" --remote-debugging-port=0 --enable-automation "),
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+             --autoplay-policy=no-user-gesture-required --remote-debugging-port=0 --enable-automation"
+        );
+        assert!(webview2_args_with("").ends_with("no-user-gesture-required"));
+    }
 
     /// Rigenera `ui/src/lib/bindings.ts`. In CI, un `git diff` dopo i test verifica che
     /// il file committato sia allineato ai comandi Rust.

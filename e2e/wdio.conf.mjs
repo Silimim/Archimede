@@ -11,14 +11,16 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Agent, setGlobalDispatcher } from 'undici';
 import { prepareFixture } from './fixture.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const WIN = process.platform === 'win32';
 const APP = join(ROOT, 'target', 'debug', WIN ? 'archimede.exe' : 'archimede');
 const PORT = 4444;
+const CONNECTION_TIMEOUT = 120000;
 
 let driver;
 let stopping = false;
@@ -60,6 +62,16 @@ function verboseDriver(native, logFile) {
   return wrapper;
 }
 
+/**
+ * Una richiesta WebDriver alla volta. In WebdriverIO `$()` parte subito: due elementi creati
+ * di seguito (o un elemento creato prima di un clic) mandano comandi sovrapposti. msedgedriver
+ * li accoda, WebKitWebDriver no: al secondo non risponde mai e la specifica resta appesa fino
+ * al timeout (`ready()` dopo la prima specifica, su Linux). Una sola connessione per host e
+ * niente pipelining li mette in fila. WebdriverIO usa il dispatcher globale di undici quando
+ * non è il suo `Agent` predefinito, da qui la sottoclasse con un nome proprio.
+ */
+class SerialAgent extends Agent {}
+
 function stopDriver() {
   stopping = true;
   driver?.kill();
@@ -92,7 +104,7 @@ export const config = {
   logLevel: 'warn',
   bail: 0,
   waitforTimeout: 15000,
-  connectionRetryTimeout: 120000,
+  connectionRetryTimeout: CONNECTION_TIMEOUT,
   connectionRetryCount: 1,
   framework: 'mocha',
   reporters: ['spec'],
@@ -115,8 +127,24 @@ export const config = {
     console.log(`[e2e] fixture in ${fixture.base}`);
   },
 
-  async beforeSession() {
+  async beforeSession(_config, capabilities, specs) {
     const fixture = JSON.parse(process.env.E2E_FIXTURE);
+    setGlobalDispatcher(
+      new SerialAgent({
+        connections: 1,
+        pipelining: 1,
+        headersTimeout: CONNECTION_TIMEOUT,
+        bodyTimeout: CONNECTION_TIMEOUT,
+      }),
+    );
+    // Cartella dati di WebView2 nel fixture, nuova per ogni specifica (come quella temporanea
+    // che sceglierebbe msedgedriver): sotto un account amministratore, come sui runner di
+    // GitHub, msedgedriver la creerebbe in C:\Windows\SystemTemp.
+    if (WIN) {
+      const userDataFolder = join(fixture.base, 'webview', basename(specs[0], '.e2e.mjs'));
+      mkdirSync(userDataFolder, { recursive: true });
+      capabilities['tauri:options'].webviewOptions = { userDataFolder };
+    }
     const program =
       process.env.E2E_TAURI_DRIVER ??
       join(homedir(), '.cargo', 'bin', WIN ? 'tauri-driver.exe' : 'tauri-driver');
@@ -128,19 +156,10 @@ export const config = {
       if (process.env.E2E_DRIVER_LOG) native = verboseDriver(native, process.env.E2E_DRIVER_LOG);
       args.push('--native-driver', native);
     }
-    // Cartella temporanea del driver: msedgedriver vi crea la cartella dati di WebView2 e vi
-    // cerca DevToolsActivePort. Sui runner di GitHub quella predefinita è risultata
-    // C:\Windows\SystemTemp, dove il file non compare mai ("session not created").
-    const extra = { ...fixture.env };
-    if (WIN) {
-      const temp = join(fixture.base, 'driver-tmp');
-      mkdirSync(temp, { recursive: true });
-      Object.assign(extra, { TMP: temp, TEMP: temp });
-    }
     stopping = false;
     driver = spawn(program, args, {
       stdio: [null, process.stdout, process.stderr],
-      env: appEnv(extra),
+      env: appEnv(fixture.env),
     });
     driver.on('error', (error) => {
       console.error('tauri-driver non avviabile:', error);
