@@ -207,7 +207,12 @@ jobs:
               app=archimede ;;
             *.AppImage)
               sudo apt-get update
-              sudo apt-get install -y xvfb
+              # Le librerie che un'AppImage lascia al sistema (grafica, X11/Wayland,
+              # font): su un desktop ci sono sempre, sul runner no. libgles2 la carica
+              # WebKit solo a runtime, per questo ldd non la mostra.
+              sudo apt-get install -y --no-install-recommends xvfb \
+                libegl1 libgl1 libgles2 libgbm1 libdrm2 libx11-6 libx11-xcb1 libxcb1 \
+                libwayland-client0 libfontconfig1 libfreetype6 libfribidi0 libharfbuzz0b libexpat1
               chmod +x "$pkg"
               # Senza FUSE nel runner: l'AppImage si estrae e parte.
               export APPIMAGE_EXTRACT_AND_RUN=1
