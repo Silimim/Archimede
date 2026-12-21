@@ -360,7 +360,7 @@ export const it = {
   'gitDialog.syncTitle': 'Fetch / Pull',
   'gitDialog.pushTitle': 'Commit e push',
   'gitDialog.pushHint':
-    'Pubblica i commit locali del branch corrente sul suo upstream. Mai forzato: se il remote ha commit che non hai, il push viene rifiutato e niente cambia.',
+    'Pubblica i commit locali del branch corrente sul suo upstream. Mai forzato: se il remote ha commit che non hai, il push viene rifiutato e il remote resta com’era (un commit appena creato resta in locale).',
   'gitDialog.commit': 'Committa le modifiche prima del push',
   'gitDialog.commitOff':
     'Le modifiche non committate restano in locale: si pubblicano solo i commit.',

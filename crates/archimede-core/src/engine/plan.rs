@@ -515,7 +515,39 @@ fn plan_push(
         },
         None => None,
     };
-    if !set {
+    if set {
+        // Nessun upstream, ma il branch di destinazione può esistere già sul remote (dati
+        // dell'ultimo fetch): se ha commit che non hai il push sarebbe rifiutato, e il
+        // commit resterebbe solo in locale.
+        let destination = format!("refs/remotes/{remote}/{remote_branch}");
+        match crate::adapters::git::ahead_behind_ref(
+            std::path::Path::new(&service.path),
+            &destination,
+        ) {
+            Ok(Some((_, behind))) if behind > 0 => {
+                return draft.fail(
+                    "commits",
+                    OpError::new(codes::GIT_PUSH_REJECTED).with_detail(format!(
+                        "{remote}/{remote_branch} esiste già e ha {behind} commit che non hai (dati dell'ultimo fetch): fai prima il pull"
+                    )),
+                );
+            }
+            Ok(Some((ahead, _))) => draft.check(
+                "commits",
+                CheckStatus::Pass,
+                format!(
+                    "{remote}/{remote_branch} esiste già: {} commit da pubblicare",
+                    ahead + u32::from(commit_step.is_some())
+                ),
+            ),
+            Ok(None) => {}
+            Err(_) => draft.check(
+                "commits",
+                CheckStatus::Warn,
+                "commit da pubblicare non calcolabili: decide git",
+            ),
+        }
+    } else {
         // Commit da pubblicare, con i soli dati locali (aggiornati all'ultimo fetch).
         let counts = crate::adapters::git::read_status(std::path::Path::new(&service.path))
             .ok()
@@ -603,6 +635,7 @@ fn plan_push(
     steps.push(PlannedStep {
         label: "Push".into(),
         action: StepAction::GitPush {
+            source: Some(branch.clone()),
             remote,
             branch: remote_branch,
             set_upstream: set,

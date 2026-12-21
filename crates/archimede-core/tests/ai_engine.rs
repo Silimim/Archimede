@@ -79,6 +79,7 @@ impl Fixture {
             git(&clone, &["config", "user.name", "Archimede Test"]);
             git(&clone, &["config", "user.email", "test@archimede.invalid"]);
             git(&clone, &["config", "core.autocrlf", "false"]);
+            git(&clone, &["config", "commit.gpgsign", "false"]);
             services.push(ServiceRef {
                 id: name.clone(),
                 name,
@@ -679,6 +680,14 @@ async fn commit_message_uses_the_lightest_model_and_reads_nothing() {
     use archimede_core::engine::commit_message::CommitMessageOptions;
 
     let fx = Fixture::new(1, 600);
+    // Un file di chiavi già tracciato, con il nome in maiuscolo: resta fuori dal diff.
+    write(&fx.repo(1).join("PRIVATE.PEM"), "chiave vecchia\n");
+    git(&fx.repo(1), &["add", "PRIVATE.PEM"]);
+    git(
+        &fx.repo(1),
+        &["-c", "commit.gpgsign=false", "commit", "-q", "-m", "Chiave"],
+    );
+    write(&fx.repo(1).join("PRIVATE.PEM"), "chiave-privatissima\n");
     write(&fx.repo(1).join("README.md"), "descrizione nuova\n");
     write(&fx.repo(1).join("nuovo.txt"), "contenuto del file nuovo\n");
     write(&fx.repo(1).join(".env"), "API_KEY=segretissima\n");
@@ -722,6 +731,8 @@ async fn commit_message_uses_the_lightest_model_and_reads_nothing() {
     assert!(prompt.contains("contenuto del file nuovo"), "{prompt}");
     assert!(prompt.contains(".env"), "{prompt}");
     assert!(!prompt.contains("segretissima"), "{prompt}");
+    assert!(prompt.contains("PRIVATE.PEM"), "{prompt}");
+    assert!(!prompt.contains("privatissima"), "{prompt}");
 
     // Un modello scelto nelle impostazioni vince; senza modifiche non si chiama l'AI.
     fx.engine

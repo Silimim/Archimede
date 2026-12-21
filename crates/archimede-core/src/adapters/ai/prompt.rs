@@ -22,6 +22,17 @@ pub const COMMIT_SCHEMA: &str = r#"{"type":"object","properties":{"subject":{"ty
 /// passa negli argomenti del processo (limite di Windows: 32 767 caratteri in tutto).
 pub const COMMIT_DIFF_MAX_CHARS: usize = 14_000;
 
+/// Costo massimo del prompt intero del messaggio di commit sulla riga di comando (vedi
+/// [`command_line_cost`]): lascia spazio agli altri argomenti (impostazioni, schema,
+/// percorsi) entro i 32 767 caratteri di Windows.
+pub const COMMIT_PROMPT_MAX_COST: usize = 20_000;
+
+/// Quanto occupa un argomento sulla riga di comando di Windows, per eccesso: unità UTF-16,
+/// virgolette esterne e un carattere di escape per ogni `"` e `\`.
+pub fn command_line_cost(arg: &str) -> usize {
+    arg.encode_utf16().count() + 2 + arg.chars().filter(|c| matches!(c, '"' | '\\')).count()
+}
+
 /// Dati del prompt del messaggio di commit.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommitPromptInput {
@@ -37,6 +48,8 @@ pub struct CommitPromptInput {
     pub truncated: bool,
     /// File non tracciati che entreranno nel commit, con l'inizio del contenuto.
     pub untracked: Vec<(String, Option<String>)>,
+    /// Altri file non tracciati, non elencati.
+    pub untracked_more: usize,
     /// Oggetti degli ultimi commit (lingua e convenzioni del repository).
     pub recent_subjects: Vec<String>,
 }
@@ -79,7 +92,7 @@ pub fn build_commit_prompt(input: &CommitPromptInput) -> String {
         "\nRiepilogo (git diff --stat):\n{}",
         input.stat.trim_end()
     );
-    if !input.untracked.is_empty() {
+    if !input.untracked.is_empty() || input.untracked_more > 0 {
         p.push_str("\nFile nuovi (non ancora tracciati):\n");
         for (path, head) in &input.untracked {
             match head {
@@ -91,6 +104,9 @@ pub fn build_commit_prompt(input: &CommitPromptInput) -> String {
                 }
             }
         }
+    }
+    if input.untracked_more > 0 {
+        let _ = writeln!(p, "... e altri {} file nuovi", input.untracked_more);
     }
     if !input.diff.trim().is_empty() {
         let _ = writeln!(

@@ -126,11 +126,13 @@ fn path_str(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-/// Identità locale: lo stash automatico ne ha bisogno, anche in CI.
+/// Identità locale: lo stash automatico e i commit dell'engine ne hanno bisogno, anche in
+/// CI; firma spenta, così una firma configurata a livello globale non rompe i test.
 fn configure(repo: &Path) {
     git(repo, &["config", "user.name", "Archimede Test"]);
     git(repo, &["config", "user.email", "test@archimede.invalid"]);
     git(repo, &["config", "core.autocrlf", "false"]);
+    git(repo, &["config", "commit.gpgsign", "false"]);
 }
 
 fn head(repo: &Path) -> String {
@@ -1246,7 +1248,12 @@ async fn commit_and_push_publishes_the_changes() {
 async fn commit_rejected_by_a_hook_skips_the_push_and_keeps_the_changes() {
     let fx = Fixture::new(1);
     let hook = fx.repo(1).join(".git").join("hooks").join("pre-commit");
-    executable_hook(&hook, "#!/bin/sh\necho \"lint: 2 errori\" >&2\nexit 1\n");
+    // Un hook può stampare qualsiasi cosa, anche il testo di git per «niente da committare»:
+    // l'esito si legge dall'exit code e dall'indice, non dal testo.
+    executable_hook(
+        &hook,
+        "#!/bin/sh\necho \"lint: 2 errori\" >&2\necho \"nothing to commit, working tree clean\"\nexit 1\n",
+    );
     write(&fx.repo(1).join("README.md"), "modificato\n");
     let before = git(&fx.origin(1), &["rev-parse", "main"]);
     let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
@@ -1297,4 +1304,69 @@ async fn commit_and_push_without_changes_only_pushes() {
         git(&fx.origin(1), &["rev-parse", "main"]),
         head(&fx.repo(1))
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_staged_change_undone_in_the_worktree_is_not_committed() {
+    let fx = Fixture::new(1);
+    commit_file(&fx.repo(1), "locale.txt", "l\n", "commit locale");
+    // README in stage con un contenuto nuovo, poi riportato com'era nel working tree:
+    // `git add -u` annullerebbe la differenza (stato «MM»).
+    let readme = fx.repo(1).join("README.md");
+    let original = std::fs::read_to_string(&readme).unwrap();
+    write(&readme, "in stage\n");
+    git(&fx.repo(1), &["add", "README.md"]);
+    write(&readme, &original);
+    assert!(git(&fx.repo(1), &["status", "--porcelain"]).contains("MM README.md"));
+    let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+
+    // Nessun messaggio richiesto: c'è solo il commit locale da pubblicare.
+    let plan = engine.plan(commit_push(None, false)).await.unwrap();
+    assert_eq!(plan.runnable, 1, "{plan:#?}");
+    assert!(plan.services[0].commit.is_none());
+    let job = engine.start(commit_push(None, false)).await.unwrap();
+    let done = finished(&events, &job.id).await;
+    assert_eq!(done.status, JobStatus::Succeeded, "{done:#?}");
+    assert_eq!(done.steps.len(), 1);
+    assert_eq!(
+        git(&fx.origin(1), &["rev-parse", "main"]),
+        head(&fx.repo(1))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commit_on_a_new_upstream_checks_the_existing_remote_branch() {
+    let fx = Fixture::new(1);
+    let repo = fx.repo(1);
+    // `nuovo` esiste già sul remote con un commit che in locale non c'è, e il branch
+    // locale non ha upstream.
+    git(&repo, &["switch", "-q", "-c", "nuovo"]);
+    commit_file(&repo, "remoto.txt", "r\n", "commit solo sul remote");
+    git(&repo, &["push", "-q", "origin", "nuovo"]);
+    git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    write(&repo.join("README.md"), "modificato\n");
+    let before = head(&repo);
+    let (engine, _events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+
+    let request = JobRequest::Push {
+        node_id: "all".into(),
+        set_upstream: true,
+        commit: Some(CommitOptions {
+            messages: vec![ServiceCommitMessage {
+                service_id: "svc1".into(),
+                message: "Aggiorna il README".into(),
+            }],
+            include_untracked: false,
+        }),
+        policy: None,
+    };
+    let plan = engine.plan(request).await.unwrap();
+    assert_eq!(plan.runnable, 0);
+    assert!(matches!(
+        &plan.services[0].outcome,
+        archimede_core::engine::model::PlannedOutcome::Fail { error }
+            if error.code == codes::GIT_PUSH_REJECTED
+    ));
+    // Niente commit locale che il push non potrebbe pubblicare.
+    assert_eq!(head(&repo), before);
 }

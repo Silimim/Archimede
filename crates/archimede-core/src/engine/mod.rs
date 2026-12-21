@@ -1157,6 +1157,7 @@ fn placeholder_action(operation: &Operation) -> StepAction {
         Operation::Fetch => StepAction::GitFetch,
         Operation::Pull { .. } => StepAction::GitPull { stash: None },
         Operation::Push { set_upstream, .. } => StepAction::GitPush {
+            source: None,
             remote: String::new(),
             branch: String::new(),
             set_upstream: *set_upstream,

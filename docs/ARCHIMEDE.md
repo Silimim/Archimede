@@ -365,17 +365,22 @@ ha bisogno):
 ### 7.2.1 Commit e push
 
 Push dei commit locali del branch corrente di ogni servizio sul suo upstream:
-`git push -- <remote> HEAD:refs/heads/<branch>`, **mai `--force`**. Senza commit le
-modifiche non committate non vengono pubblicate (avviso nel preflight).
+`git push -- <remote> refs/heads/<locale>:refs/heads/<branch>`, **mai `--force`**. Si
+pubblica il branch locale visto dal preflight, non HEAD: un cambio di branch che si infila
+tra commit e push non cambia cosa viene pubblicato. Senza commit le modifiche non
+committate non vengono pubblicate (avviso nel preflight).
 
 - **Preflight**, con i soli dati locali (aggiornati all'ultimo fetch): nessun commit da
   pubblicare → niente da fare; il remote ha commit che non hai → `GIT_PUSH_REJECTED` prima di
   provarci; HEAD staccato o branch senza commit → servizio saltato.
 - **Branch senza upstream**: saltato, a meno che l'utente scelga «imposta l'upstream»; allora
-  il branch viene pubblicato su `origin` (o sull'unico remote) con `--set-upstream`.
+  il branch viene pubblicato su `origin` (o sull'unico remote) con `--set-upstream`. Se il
+  branch di destinazione esiste già e ha commit che non hai → `GIT_PUSH_REJECTED` nel
+  preflight.
 - **Errori**: rifiuto perché il remote è avanti → `GIT_PUSH_REJECTED` (fai prima il pull);
   rifiuto del server (branch protetto, hook) → `GIT_PUSH_DECLINED`; autenticazione e rete come
-  per il fetch (`GIT_NETWORK` ritentabile). In ogni caso il remote non cambia.
+  per il fetch (`GIT_NETWORK` ritentabile). In ogni caso il remote non cambia; un commit
+  appena creato resta in locale.
 
 **Commit prima del push** (facoltativo, attivo di default su un solo servizio): per ogni
 servizio con modifiche il dialog chiede un messaggio, scritto a mano o **generato dall'AI**.
@@ -383,9 +388,11 @@ Il job ha due step per servizio, `Commit` e `Push`, e il push parte solo se il c
 riuscito.
 
 - **Commit**: `git add -A` (con «includi i file non tracciati», il default) o `git add -u`,
-  poi `git commit -m <messaggio>`; gli hook del repository restano attivi. Il preflight legge
-  le modifiche con gix (file tracciati e non tracciati, senza processi) e mostra i file che
-  entreranno nel commit; un servizio con modifiche e senza messaggio è bloccato
+  poi `git commit -m <messaggio>`; gli hook del repository restano attivi. «Niente da
+  committare» si decide dall'indice dopo `git add` (`git diff --cached --quiet`), mai dal
+  testo di `git commit`: un hook che fallisce resta un fallimento. Il preflight legge
+  le modifiche con gix (file tracciati e non tracciati, senza processi; un file in stage e
+  poi riportato com'era in HEAD non conta) e mostra i file che entreranno nel commit; un servizio con modifiche e senza messaggio è bloccato
   (`GIT_COMMIT_MESSAGE_MISSING`). Con il commit, il remote avanti blocca già nel preflight
   (`GIT_PUSH_REJECTED`): niente commit locale che poi non si potrebbe pubblicare.
 - **Errori**: hook che rifiuta (pre-commit, commit-msg) → `GIT_COMMIT_FAILED`, identità git
@@ -394,9 +401,13 @@ riuscito.
 - **Messaggio generato dall'AI** (non è un job: una richiesta breve e in sola lettura dal
   dialog). Il core prende il diff rispetto a HEAD con due righe di contesto, l'elenco dei
   file nuovi con l'inizio del contenuto e gli oggetti degli ultimi commit (lingua e
-  convenzioni del repository); il contenuto di `.env`, chiavi e certificati non viene mai
-  mandato, il resto passa dalla redazione dei segreti (§8.5) ed è tagliato a 14 000
-  caratteri. Tutto è **nel prompt**: una sola risposta, `--mode plan`, *deny* su
+  convenzioni del repository); il contenuto di `.env`, chiavi e certificati (nomi senza
+  distinzione di maiuscole) e dei link simbolici non viene mai mandato, il resto passa dalla
+  redazione dei segreti (§8.5) e il diff è tagliato a 14 000 caratteri. I comandi git di
+  lettura girano con `--no-ext-diff --no-textconv` (nessun programma configurato nel
+  repository). Il prompt intero ha un tetto sulla riga di comando (20 000, contando UTF-16
+  ed escape; il limite di Windows è 32 767): oltre, si tolgono anteprime, metà del diff alla
+  volta, file nuovi, riepilogo e commit recenti. Tutto è **nel prompt**: una sola risposta, `--mode plan`, *deny* su
   `read_file(*)`, `write_file(*)`, `command(*)`, rete e MCP, output `--json-schema`
   `{ subject, body }`. Il **modello** è quello scelto nelle impostazioni («Modello per i
   messaggi di commit») o, in automatico, il più leggero tra quelli di `agy models`: un Claude

@@ -8,7 +8,8 @@
 //! - commit (prima del push, se richiesto): `git add -A` (o `-u` senza i file non
 //!   tracciati) e `git commit -m <messaggio>`, con gli hook del repository attivi (rifiuto
 //!   di un hook → `GIT_COMMIT_FAILED`, identità mancante → `GIT_IDENTITY_MISSING`);
-//! - push: `git push -- <remote> HEAD:refs/heads/<branch>`, mai forzato (rifiuto →
+//! - push: `git push -- <remote> refs/heads/<locale>:refs/heads/<branch>` (il branch
+//!   locale visto dal preflight, non HEAD), mai forzato (rifiuto →
 //!   `GIT_PUSH_REJECTED` o `GIT_PUSH_DECLINED`, nessuna modifica);
 //! - cambio branch: branch di partenza registrato **prima** di toccare qualcosa, stash
 //!   automatico facoltativo, `git switch`; se il cambio fallisce e lo stash era stato
@@ -44,10 +45,11 @@ pub(crate) async fn execute(
             include_untracked,
         } => commit(ctx, message, *include_untracked).await,
         StepAction::GitPush {
+            source,
             remote,
             branch,
             set_upstream,
-        } => push(ctx, remote, branch, *set_upstream).await,
+        } => push(ctx, source.as_deref(), remote, branch, *set_upstream).await,
         StepAction::GitSwitch {
             branch,
             mode,
@@ -201,20 +203,37 @@ async fn commit(
         &["add", "-u"]
     };
     git_ok(ctx, GitOp::Commit, add).await?;
+    // Niente da committare si decide dall'indice, non dal testo di `git commit` (un hook
+    // potrebbe stampare qualsiasi cosa): `--quiet` esce con 0 se l'indice è uguale a HEAD.
+    let staged = ctx
+        .git(
+            &[
+                "diff",
+                "--cached",
+                "--quiet",
+                "--no-ext-diff",
+                "--no-textconv",
+            ],
+            false,
+        )
+        .await?;
+    match staged.exit_code() {
+        Some(0) => {
+            ctx.log
+                .system("Niente da committare: il push pubblica i commit già presenti");
+            return Ok(Some("niente da committare".to_owned()));
+        }
+        Some(1) => {}
+        code => {
+            let mut err = classify(GitOp::Commit, code, &staged.tail);
+            err.command = Some(staged.command.clone());
+            return Err(err);
+        }
+    }
     // Programma + argomenti: il messaggio è il valore di `-m`, mai interpretato.
     let out = ctx.git(&["commit", "-m", message], false).await?;
     if out.success() {
         return Ok(Some(commit_note(&out.tail, message)));
-    }
-    // Senza modifiche git esce con 1 e «nothing to commit»: non è un errore.
-    if out
-        .tail
-        .iter()
-        .any(|l| l.contains("nothing to commit") || l.contains("no changes added to commit"))
-    {
-        ctx.log
-            .system("Niente da committare: il push pubblica i commit già presenti");
-        return Ok(Some("niente da committare".to_owned()));
     }
     let mut err = classify(GitOp::Commit, out.exit_code(), &out.tail);
     err.command = Some(out.command.clone());
@@ -236,16 +255,21 @@ fn commit_note(lines: &[String], message: &str) -> String {
 
 async fn push(
     ctx: &StepContext,
+    source: Option<&str>,
     remote: &str,
     branch: &str,
     set_upstream: bool,
 ) -> Result<Option<String>, OpError> {
     validate_branch_name(branch)?;
+    if let Some(source) = source {
+        validate_branch_name(source)?;
+    }
     if remote.is_empty() || remote.starts_with('-') {
         return Err(OpError::new(codes::GIT_REMOTE_NOT_FOUND)
             .with_detail(format!("nome del remote non ammesso: «{remote}»")));
     }
-    let refspec = format!("HEAD:refs/heads/{branch}");
+    let source = source.map_or_else(|| "HEAD".to_owned(), |s| format!("refs/heads/{s}"));
+    let refspec = format!("{source}:refs/heads/{branch}");
     let mut args = vec!["push"];
     if set_upstream {
         args.push("--set-upstream");

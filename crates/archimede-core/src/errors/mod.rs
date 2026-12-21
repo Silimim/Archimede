@@ -312,7 +312,7 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         C::Git,
         false,
         "il push è stato rifiutato: il remote ha commit che non hai in locale",
-        "Nessuna modifica è stata fatta. Fai prima il pull (o integra a mano con merge o rebase), poi ripeti il push. Archimede non forza mai il push.",
+        "Il remote non è stato modificato; un commit appena creato resta in locale. Fai prima il pull (o integra a mano con merge o rebase), poi ripeti il push. Archimede non forza mai il push.",
     ),
     spec(
         GIT_PUSH_DECLINED,

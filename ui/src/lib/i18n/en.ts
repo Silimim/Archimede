@@ -360,7 +360,7 @@ export const en: Record<MessageKey, string> = {
   'gitDialog.syncTitle': 'Fetch / Pull',
   'gitDialog.pushTitle': 'Commit and push',
   'gitDialog.pushHint':
-    'Publishes the local commits of the current branch to its upstream. Never forced: if the remote has commits you do not have, the push is rejected and nothing changes.',
+    'Publishes the local commits of the current branch to its upstream. Never forced: if the remote has commits you do not have, the push is rejected and the remote stays as it was (a commit just created stays local).',
   'gitDialog.commit': 'Commit the changes before pushing',
   'gitDialog.commitOff': 'Uncommitted changes stay local: only commits are published.',
   'gitDialog.includeUntracked': 'Include untracked files',

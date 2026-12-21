@@ -220,6 +220,7 @@ pub fn working_changes(path: &Path) -> Result<WorkingChanges, String> {
         .into_iter(Vec::new())
         .map_err(|e| e.to_string())?;
     let mut tracked = BTreeSet::new();
+    let mut staged = BTreeSet::new();
     let mut untracked = BTreeSet::new();
     for item in iter {
         match item.map_err(|e| e.to_string())? {
@@ -236,15 +237,80 @@ pub fn working_changes(path: &Path) -> Result<WorkingChanges, String> {
                 }
             }
             gix::status::Item::TreeIndex(change) => {
-                tracked.insert(change.location().to_str_lossy().into_owned());
+                staged.insert(change.location().to_str_lossy().into_owned());
             }
         }
     }
+    // Un file in stage e poi riportato com'era in HEAD nel working tree: `git add` annulla
+    // la differenza, quindi non è una modifica da committare.
+    let both: Vec<String> = staged.intersection(&tracked).cloned().collect();
+    if !both.is_empty() {
+        let head = repo.head_tree().ok();
+        if let Ok((mut pipeline, index)) = repo.filter_pipeline(None) {
+            for path in both {
+                if matches_head(&repo, &mut pipeline, &index, head.as_ref(), &path) {
+                    staged.remove(&path);
+                    tracked.remove(&path);
+                }
+            }
+        }
+    }
+    tracked.extend(staged);
     untracked.retain(|p| !tracked.contains(p));
     Ok(WorkingChanges {
         tracked: tracked.into_iter().collect(),
         untracked: untracked.into_iter().collect(),
     })
+}
+
+/// Il file nel working tree coincide con quello in HEAD, letto come lo leggerebbe
+/// `git add` (filtri di fine riga e simili). Nel dubbio no: resta una modifica.
+fn matches_head(
+    repo: &gix::Repository,
+    pipeline: &mut gix::filter::Pipeline<'_>,
+    index: &gix::index::State,
+    head: Option<&gix::Tree<'_>>,
+    rela: &str,
+) -> bool {
+    use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
+    use std::io::Read as _;
+
+    let entry = match head.map(|tree| tree.lookup_entry_by_path(rela)) {
+        None => None,
+        Some(Ok(entry)) => entry,
+        Some(Err(_)) => return false,
+    };
+    let Some(workdir) = repo.workdir() else {
+        return false;
+    };
+    let full = workdir.join(rela);
+    let meta = match std::fs::symlink_metadata(&full) {
+        Ok(meta) => meta,
+        // Aggiunto in stage e poi cancellato: con `git add` sparisce anche dall'indice.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return entry.is_none(),
+        Err(_) => return false,
+    };
+    let Some(entry) = entry else {
+        return false;
+    };
+    if !meta.file_type().is_file() || !entry.mode().is_blob() {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(&full) else {
+        return false;
+    };
+    let mut data = Vec::new();
+    let read = match pipeline.convert_to_git(file, Path::new(rela), index) {
+        Ok(ToGitOutcome::Unchanged(mut r)) => r.read_to_end(&mut data).is_ok(),
+        Ok(ToGitOutcome::Process(mut r)) => r.read_to_end(&mut data).is_ok(),
+        Ok(ToGitOutcome::Buffer(buf)) => {
+            data.extend_from_slice(buf);
+            true
+        }
+        Err(_) => false,
+    };
+    read && gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &data)
+        .is_ok_and(|id| id == entry.object_id())
 }
 
 /// `origin/feature/x` → remote `origin`, branch `feature/x` (il remote più lungo che

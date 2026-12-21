@@ -6,6 +6,7 @@
    * il core ripete il preflight all'avvio.
    */
   import { isTauri } from '@tauri-apps/api/core';
+  import { untrack } from 'svelte';
   import type {
     DirtyPolicy,
     ExecutionPolicy,
@@ -56,6 +57,9 @@
   let generating = $state<Record<string, boolean>>({});
   let generated = $state<Record<string, { model: string | null; truncated: boolean }>>({});
   let generateErrors = $state<Record<string, string>>({});
+  // Modifiche dell'utente per servizio: un messaggio generato non sovrascrive quello che
+  // l'utente ha scritto mentre la generazione era in corso.
+  let edits: Record<string, number> = {};
   /**
    * Servizi con modifiche da committare, dall'ultimo piano: restano mentre il preflight
    * si rifà (a ogni modifica del messaggio), così i campi non perdono il focus.
@@ -69,7 +73,9 @@
   let starting = $state(false);
   let startError = $state<string | null>(null);
 
-  // Nuova richiesta: valori predefiniti e unione dei branch.
+  // Nuova richiesta: valori predefiniti e unione dei branch. Dipende solo dalla richiesta:
+  // `ref` cambia a ogni aggiornamento dell'albero (salute, watcher) e non deve azzerare il
+  // modulo.
   $effect(() => {
     const req = request;
     const id = nodeId;
@@ -87,9 +93,10 @@
     setUpstream = false;
     // Su un solo servizio il commit è la scelta più comune; su gruppi e progetti va
     // attivato (ogni servizio con modifiche chiede il suo messaggio).
-    commitEnabled = req.action === 'gitPush' && singleService(ref);
+    commitEnabled = req.action === 'gitPush' && untrack(() => singleService(ref));
     includeUntracked = true;
     messages = {};
+    edits = {};
     generating = {};
     generated = {};
     generateErrors = {};
@@ -182,14 +189,24 @@
     messages = { ...messages, [id]: value };
   }
 
+  function editMessage(id: string, value: string): void {
+    edits[id] = (edits[id] ?? 0) + 1;
+    setMessage(id, value);
+  }
+
   async function generate(id: string): Promise<void> {
     if (generating[id]) return;
     const req = request;
     generating = { ...generating, [id]: true };
     generateErrors = Object.fromEntries(Object.entries(generateErrors).filter(([k]) => k !== id));
+    const revision = edits[id] ?? 0;
     const r = await ai.commitMessage(id, includeUntracked);
     if (request !== req) return;
     generating = { ...generating, [id]: false };
+    if (r.ok && (edits[id] ?? 0) !== revision) {
+      // L'utente ha scritto nel frattempo: il suo testo vince.
+      return;
+    }
     if (r.ok) {
       setMessage(id, r.data.message);
       generated = { ...generated, [id]: { model: r.data.model, truncated: r.data.truncated } };
@@ -378,7 +395,7 @@
               <textarea
                 id="commit-{target.id}"
                 value={message}
-                oninput={(e) => setMessage(target.id, e.currentTarget.value)}
+                oninput={(e) => editMessage(target.id, e.currentTarget.value)}
                 rows="3"
                 spellcheck="true"
                 placeholder={t('gitDialog.commitPlaceholder')}></textarea>

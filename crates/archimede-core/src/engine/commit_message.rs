@@ -9,8 +9,11 @@
 //! - il modello è quello scelto per i commit nelle impostazioni o, in automatico, il più
 //!   leggero tra quelli che `agy models` offre ([`light_model`]: un Claude Haiku se c'è).
 //!
-//! I file che contengono di solito segreti (`.env`, chiavi) compaiono nel riepilogo ma
-//! non nel diff.
+//! I file che contengono di solito segreti (`.env`, chiavi, senza distinguere maiuscole e
+//! minuscole) compaiono nel riepilogo ma non nel diff; dei file nuovi non si leggono mai i
+//! link simbolici. I comandi git girano senza driver esterni né `textconv`, così la lettura
+//! non esegue programmi configurati nel repository. Il prompt intero resta entro
+//! [`COMMIT_PROMPT_MAX_COST`]: oltre, si tolgono anteprime, diff ed elenchi.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,7 +23,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio_util::sync::CancellationToken;
 
-use crate::adapters::ai::prompt::{COMMIT_DIFF_MAX_CHARS, CommitPromptInput, build_commit_prompt};
+use crate::adapters::ai::prompt::{
+    COMMIT_DIFF_MAX_CHARS, COMMIT_PROMPT_MAX_COST, CommitPromptInput, build_commit_prompt,
+    command_line_cost,
+};
 use crate::adapters::ai::{AiMode, AiOutput, AiRequest, AiRun, AiUsage};
 use crate::adapters::git::cli::GitCli;
 use crate::errors::{OpError, codes};
@@ -151,8 +157,10 @@ fn preview(repo: &Path, path: &str, redactor: &Redactor) -> Option<String> {
         return None;
     }
     let full: PathBuf = repo.join(path);
-    let meta = std::fs::metadata(&full).ok()?;
-    if !meta.is_file() || meta.len() > PREVIEW_MAX_FILE {
+    // `symlink_metadata`: di un link git committa il link, non il file a cui punta (che
+    // potrebbe essere un segreto fuori dal repository).
+    let meta = std::fs::symlink_metadata(&full).ok()?;
+    if !meta.file_type().is_file() || meta.len() > PREVIEW_MAX_FILE {
         return None;
     }
     let bytes = std::fs::read(&full).ok()?;
@@ -184,17 +192,32 @@ pub(crate) async fn collect(
     let base = if unborn { EMPTY_TREE } else { "HEAD" };
     let excludes: Vec<String> = SECRET_GLOBS
         .iter()
-        .map(|g| format!(":(exclude,glob)**/{g}"))
+        .map(|g| format!(":(exclude,glob,icase)**/{g}"))
         .collect();
 
     let stat = git_lines(
         git,
         repo,
-        &["diff", "--no-ext-diff", "--stat=120", base, "--"],
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--stat=120",
+            base,
+            "--",
+        ],
     )
     .await?
     .join("\n");
-    let mut diff_args = vec!["diff", "--no-ext-diff", "-U2", base, "--", "."];
+    let mut diff_args = vec![
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "-U2",
+        base,
+        "--",
+        ".",
+    ];
     diff_args.extend(excludes.iter().map(String::as_str));
     let diff = git_lines(git, repo, &diff_args).await?.join("\n");
     let untracked = if include_untracked {
@@ -214,6 +237,7 @@ pub(crate) async fn collect(
     let diff = redactor.redact(&diff).into_owned();
     let (diff, truncated) = truncate_lines(&diff, COMMIT_DIFF_MAX_CHARS);
     let (stat, _) = truncate_lines(&stat, STAT_MAX_CHARS);
+    let untracked_more = untracked.len().saturating_sub(UNTRACKED_LISTED);
     let untracked = untracked
         .iter()
         .take(UNTRACKED_LISTED)
@@ -225,21 +249,50 @@ pub(crate) async fn collect(
             (path.clone(), head)
         })
         .collect();
-    Ok(Changes {
-        input: CommitPromptInput {
-            service: service.to_owned(),
-            branch,
-            stat,
-            diff,
-            truncated,
-            untracked,
-            recent_subjects: recent_subjects
-                .into_iter()
-                .map(|s| redactor.redact(&s).into_owned())
-                .collect(),
-        },
-        empty,
-    })
+    let mut input = CommitPromptInput {
+        service: service.to_owned(),
+        branch,
+        stat,
+        diff,
+        truncated,
+        untracked,
+        untracked_more,
+        recent_subjects: recent_subjects
+            .into_iter()
+            .map(|s| redactor.redact(&s).into_owned())
+            .collect(),
+    };
+    fit_prompt(&mut input, COMMIT_PROMPT_MAX_COST);
+    Ok(Changes { input, empty })
+}
+
+/// Riduce il prompt finché il suo costo sulla riga di comando sta in `max`: prima le
+/// anteprime dei file nuovi (dall'ultima), poi metà del diff alla volta, poi l'elenco dei
+/// file nuovi, il riepilogo e gli ultimi commit.
+fn fit_prompt(input: &mut CommitPromptInput, max: usize) {
+    while command_line_cost(&build_commit_prompt(input)) > max {
+        if input
+            .untracked
+            .iter_mut()
+            .rev()
+            .any(|(_, head)| head.take().is_some())
+        {
+            continue;
+        } else if !input.diff.is_empty() {
+            let half = input.diff.chars().count() / 2;
+            let (cut, _) = truncate_lines(&input.diff, half);
+            input.diff = cut;
+            input.truncated = true;
+        } else if input.untracked.pop().is_some() {
+            input.untracked_more += 1;
+        } else if !input.stat.is_empty() {
+            let half = input.stat.chars().count() / 2;
+            input.stat = truncate_lines(&input.stat, half).0;
+        } else if input.recent_subjects.pop().is_none() {
+            // Restano solo le istruzioni: non c'è altro da togliere.
+            break;
+        }
+    }
 }
 
 /// La richiesta per il provider: nessuna cartella leggibile, niente comandi, output
@@ -294,6 +347,51 @@ mod tests {
         for path in ["src/env.rs", "README.md", "keys.ts"] {
             assert!(!is_secret_name(path), "{path}");
         }
+    }
+
+    #[test]
+    fn the_whole_prompt_fits_the_command_line() {
+        let line = format!("+{}\n", "x".repeat(70));
+        let mut input = CommitPromptInput {
+            service: "web".into(),
+            stat: line.repeat(50),
+            diff: line.repeat(400),
+            untracked: (0..40)
+                .map(|i| {
+                    let path = format!("cartella/{}{i}.txt", "n".repeat(170));
+                    (path, (i < 5).then(|| "\"testo\"\n".repeat(150)))
+                })
+                .collect(),
+            recent_subjects: vec!["Aggiunge il supporto ai commit".into(); 8],
+            ..CommitPromptInput::default()
+        };
+        assert!(command_line_cost(&build_commit_prompt(&input)) > COMMIT_PROMPT_MAX_COST);
+        fit_prompt(&mut input, COMMIT_PROMPT_MAX_COST);
+        assert!(command_line_cost(&build_commit_prompt(&input)) <= COMMIT_PROMPT_MAX_COST);
+        assert!(input.truncated);
+        // Le anteprime vanno via prima del diff.
+        assert!(input.untracked.iter().all(|(_, head)| head.is_none()));
+
+        let mut small = CommitPromptInput {
+            service: "web".into(),
+            diff: line.repeat(3),
+            ..CommitPromptInput::default()
+        };
+        let before = small.clone();
+        fit_prompt(&mut small, COMMIT_PROMPT_MAX_COST);
+        assert_eq!(small, before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_are_never_previewed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("segreto.txt"), "password").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("segreto.txt"), dir.path().join("note.txt"))
+            .unwrap();
+        let redactor = Redactor::default();
+        assert_eq!(preview(dir.path(), "note.txt", &redactor), None);
+        assert!(preview(dir.path(), "segreto.txt", &redactor).is_some());
     }
 
     #[test]
