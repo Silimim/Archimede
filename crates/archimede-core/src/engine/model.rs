@@ -136,7 +136,8 @@ pub enum OperationKind {
     Fetch,
     /// `git pull --ff-only`.
     Pull,
-    /// `git push` dei commit locali sul branch remoto (mai forzato).
+    /// `git push` dei commit locali sul branch remoto (mai forzato), con commit
+    /// facoltativo delle modifiche.
     GitPush,
     /// Cambio branch.
     SwitchBranch,
@@ -233,6 +234,41 @@ pub trait ServiceResolver: Send + Sync {
     }
 }
 
+/// Messaggio del commit di un servizio (push con commit).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceCommitMessage {
+    /// Servizio.
+    pub service_id: String,
+    /// Messaggio (oggetto, riga vuota, corpo).
+    pub message: String,
+}
+
+/// Commit delle modifiche prima del push (§7.2.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitOptions {
+    /// Messaggio per ogni servizio con modifiche (un servizio con modifiche e senza
+    /// messaggio è bloccato dal preflight: `GIT_COMMIT_MESSAGE_MISSING`).
+    #[serde(default)]
+    pub messages: Vec<ServiceCommitMessage>,
+    /// Comprende i file non tracciati (`git add -A`); altrimenti solo le modifiche ai
+    /// file già tracciati (`git add -u`).
+    #[serde(default)]
+    pub include_untracked: bool,
+}
+
+impl CommitOptions {
+    /// Il messaggio del servizio, se non vuoto.
+    pub fn message_for(&self, service_id: &str) -> Option<&str> {
+        self.messages
+            .iter()
+            .find(|m| m.service_id == service_id)
+            .map(|m| m.message.trim())
+            .filter(|m| !m.is_empty())
+    }
+}
+
 /// Ritorno di un servizio al suo stato di partenza.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -265,10 +301,14 @@ pub enum Operation {
         /// Politica per le modifiche non committate.
         dirty: DirtyPolicy,
     },
-    /// `git push` del branch corrente (mai forzato).
+    /// `git push` del branch corrente (mai forzato), con commit facoltativo delle
+    /// modifiche prima del push.
     Push {
         /// Senza upstream: push sul remote predefinito impostandolo come upstream.
         set_upstream: bool,
+        /// Commit delle modifiche prima del push (assente nei job precedenti).
+        #[serde(default)]
+        commit: Option<CommitOptions>,
     },
     /// Cambio branch.
     SwitchBranch {
@@ -396,6 +436,9 @@ pub enum JobRequest {
         node_id: String,
         /// Senza upstream: push sul remote predefinito impostandolo come upstream.
         set_upstream: bool,
+        /// Commit delle modifiche prima del push (assente: solo i commit esistenti).
+        #[serde(default)]
+        commit: Option<CommitOptions>,
         /// Politica (default: continua sugli errori).
         policy: Option<ExecutionPolicy>,
     },
@@ -558,6 +601,18 @@ pub struct PlannedImage {
     pub after: Vec<String>,
 }
 
+/// Commit previsto per un servizio (push con commit).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedCommit {
+    /// File che entreranno nel commit (i primi 50).
+    pub files: Vec<String>,
+    /// Numero totale di file.
+    pub total: u32,
+    /// File non tracciati rimasti fuori (senza «includi i non tracciati»).
+    pub untracked_excluded: u32,
+}
+
 /// Piano per un servizio.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -575,6 +630,9 @@ pub struct ServicePlan {
     /// Immagini Docker (solo per build e push).
     #[serde(default)]
     pub images: Vec<PlannedImage>,
+    /// Commit da creare prima del push (anche se manca ancora il messaggio).
+    #[serde(default)]
+    pub commit: Option<PlannedCommit>,
     /// Esito previsto.
     pub outcome: PlannedOutcome,
 }

@@ -11,12 +11,13 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 
 use super::model::{
-    CheckStatus, DirtyPolicy, ExecutionPolicy, JobPlan, MissingBranchPolicy, Operation,
-    PlannedOutcome, PreflightCheck, RollbackTarget, ServicePlan, ServiceRef,
+    CheckStatus, CommitOptions, DirtyPolicy, ExecutionPolicy, JobPlan, MissingBranchPolicy,
+    Operation, PlannedCommit, PlannedOutcome, PreflightCheck, RollbackTarget, ServicePlan,
+    ServiceRef,
 };
 use super::steps::{StepAction, SwitchMode};
 use crate::adapters::git::cli::{GitCli, stash_message};
-use crate::adapters::git::inspect::{RepoInspection, inspect};
+use crate::adapters::git::inspect::{RepoInspection, inspect, working_changes};
 use crate::errors::git::validate_branch_name;
 use crate::errors::{OpError, codes};
 
@@ -70,6 +71,7 @@ impl ServiceDraft {
                 will_stash: false,
                 checks: Vec::new(),
                 images: Vec::new(),
+                commit: None,
                 outcome: PlannedOutcome::Noop {
                     reason: String::new(),
                 },
@@ -335,13 +337,104 @@ fn default_remote(remotes: &[String]) -> Option<&str> {
     }
 }
 
+/// Elenco breve di file per i controlli (`a.txt, b.txt e altri 3`).
+fn file_list(files: &[String]) -> String {
+    const SHOWN: usize = 4;
+    let head = files
+        .iter()
+        .take(SHOWN)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match files.len().saturating_sub(SHOWN) {
+        0 => head,
+        rest => format!("{head} e altri {rest}"),
+    }
+}
+
+/// Commit da creare prima del push: `Ok(None)` se non c'è niente da committare.
+fn plan_commit(
+    draft: &mut ServiceDraft,
+    service: &ServiceRef,
+    commit: &CommitOptions,
+    branch: &str,
+) -> Result<Option<PlannedStep>, OpError> {
+    let changes = match working_changes(std::path::Path::new(&service.path)) {
+        Ok(changes) => changes,
+        Err(message) => {
+            return Err(OpError::new(codes::GIT_REPO_INVALID)
+                .with_detail(format!("modifiche non leggibili: {message}")));
+        }
+    };
+    if !commit.include_untracked && !changes.untracked.is_empty() {
+        draft.check(
+            "untracked",
+            CheckStatus::Warn,
+            format!(
+                "file non tracciati esclusi dal commit: {}",
+                file_list(&changes.untracked)
+            ),
+        );
+    }
+    if changes.is_empty(commit.include_untracked) {
+        draft.check("commit", CheckStatus::Pass, "niente da committare");
+        return Ok(None);
+    }
+    let mut files = changes.tracked.clone();
+    if commit.include_untracked {
+        files.extend(changes.untracked.iter().cloned());
+    }
+    files.sort();
+    let to_u32 = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    draft.plan.commit = Some(PlannedCommit {
+        total: to_u32(files.len()),
+        files: files.iter().take(50).cloned().collect(),
+        untracked_excluded: if commit.include_untracked {
+            0
+        } else {
+            to_u32(changes.untracked.len())
+        },
+    });
+    let Some(message) = commit.message_for(&service.id) else {
+        return Err(OpError::new(codes::GIT_COMMIT_MESSAGE_MISSING));
+    };
+    if commit.include_untracked && !changes.untracked.is_empty() {
+        draft.check(
+            "untracked",
+            CheckStatus::Warn,
+            format!(
+                "file non tracciati inclusi nel commit: {}",
+                file_list(&changes.untracked)
+            ),
+        );
+    }
+    draft.check(
+        "commit",
+        CheckStatus::Pass,
+        format!("{} file da committare: {}", files.len(), file_list(&files)),
+    );
+    Ok(Some(PlannedStep {
+        label: "Commit".into(),
+        action: StepAction::GitCommit {
+            message: message.to_owned(),
+            include_untracked: commit.include_untracked,
+            branch: Some(branch.to_owned()),
+        },
+        after_previous: false,
+        key: None,
+        needs: Vec::new(),
+    }))
+}
+
 fn plan_push(
     service: &ServiceRef,
     git: Result<&GitCli, &OpError>,
     set_upstream: bool,
+    commit: Option<&CommitOptions>,
 ) -> ServiceDraft {
     let draft = ServiceDraft::new(service);
-    let (mut draft, repo) = match common_checks(draft, git, false) {
+    // Il commit scrive l'index: servono anche i controlli su lock e operazioni in corso.
+    let (mut draft, repo) = match common_checks(draft, git, commit.is_some()) {
         Ok(ok) => ok,
         Err(failed) => return failed,
     };
@@ -417,12 +510,64 @@ fn plan_push(
                 .with_detail(format!("nome del remote non ammesso: «{remote}»")),
         );
     }
-    if !set {
+    let commit_step = match commit {
+        Some(commit) => match plan_commit(&mut draft, service, commit, &branch) {
+            Ok(step) => step,
+            Err(error) => return draft.fail("commit", error),
+        },
+        None => None,
+    };
+    if set {
+        // Nessun upstream, ma il branch di destinazione può esistere già sul remote (dati
+        // dell'ultimo fetch): se ha commit che non hai il push sarebbe rifiutato, e il
+        // commit resterebbe solo in locale.
+        let destination = format!("refs/remotes/{remote}/{remote_branch}");
+        match crate::adapters::git::ahead_behind_ref(
+            std::path::Path::new(&service.path),
+            &destination,
+        ) {
+            Ok(Some((_, behind))) if behind > 0 => {
+                return draft.fail(
+                    "commits",
+                    OpError::new(codes::GIT_PUSH_REJECTED).with_detail(format!(
+                        "{remote}/{remote_branch} esiste già e ha {behind} commit che non hai (dati dell'ultimo fetch): fai prima il pull"
+                    )),
+                );
+            }
+            Ok(Some((ahead, _))) => draft.check(
+                "commits",
+                CheckStatus::Pass,
+                format!(
+                    "{remote}/{remote_branch} esiste già: {} commit da pubblicare",
+                    ahead + u32::from(commit_step.is_some())
+                ),
+            ),
+            Ok(None) => {}
+            Err(_) => draft.check(
+                "commits",
+                CheckStatus::Warn,
+                "commit da pubblicare non calcolabili: decide git",
+            ),
+        }
+    } else {
         // Commit da pubblicare, con i soli dati locali (aggiornati all'ultimo fetch).
         let counts = crate::adapters::git::read_status(std::path::Path::new(&service.path))
             .ok()
             .and_then(|r| r.status.ahead.zip(r.status.behind));
         match counts {
+            Some((0, behind)) if commit_step.is_some() && behind > 0 => {
+                return draft.fail(
+                    "commits",
+                    OpError::new(codes::GIT_PUSH_REJECTED).with_detail(format!(
+                        "il remote ha {behind} commit che non hai (dati dell'ultimo fetch): fai prima il pull, poi committa e pubblica"
+                    )),
+                );
+            }
+            Some((0, _)) if commit_step.is_some() => draft.check(
+                "commits",
+                CheckStatus::Pass,
+                "1 commit da pubblicare (quello nuovo)",
+            ),
             Some((0, 0)) => {
                 draft.check("commits", CheckStatus::Pass, "allineato all'upstream");
                 return draft.noop(format!(
@@ -448,7 +593,11 @@ fn plan_push(
             Some((ahead, _)) => draft.check(
                 "commits",
                 CheckStatus::Pass,
-                format!("{ahead} commit da pubblicare"),
+                if commit_step.is_some() {
+                    format!("{} commit da pubblicare (compreso quello nuovo)", ahead + 1)
+                } else {
+                    format!("{ahead} commit da pubblicare")
+                },
             ),
             None => draft.check(
                 "commits",
@@ -457,31 +606,47 @@ fn plan_push(
             ),
         }
     }
-    if repo.dirty.as_ref().is_ok_and(|d| *d) {
+    if commit.is_none() && repo.dirty.as_ref().is_ok_and(|d| *d) {
         draft.check(
             "worktree",
             CheckStatus::Warn,
             "modifiche non committate: non vengono pubblicate (solo i commit)",
         );
     }
-    draft.run(
-        if set {
-            format!("git push --set-upstream {remote} {branch}")
-        } else {
-            format!("git push {remote} {branch} → {remote_branch}")
+    let push_description = if set {
+        format!("git push --set-upstream {remote} {branch}")
+    } else {
+        format!("git push {remote} {branch} → {remote_branch}")
+    };
+    let mut steps = Vec::with_capacity(2);
+    let description = match commit_step {
+        Some(step) => {
+            let subject = match &step.action {
+                StepAction::GitCommit { message, .. } => {
+                    message.lines().next().unwrap_or_default().to_owned()
+                }
+                _ => String::new(),
+            };
+            steps.push(step);
+            format!("commit «{subject}», poi {push_description}")
+        }
+        None => push_description,
+    };
+    // Il push parte solo se il commit (quando c'è) è riuscito.
+    let after_previous = !steps.is_empty();
+    steps.push(PlannedStep {
+        label: "Push".into(),
+        action: StepAction::GitPush {
+            source: Some(branch.clone()),
+            remote,
+            branch: remote_branch,
+            set_upstream: set,
         },
-        vec![PlannedStep {
-            label: "Push".into(),
-            action: StepAction::GitPush {
-                remote,
-                branch: remote_branch,
-                set_upstream: set,
-            },
-            after_previous: false,
-            key: None,
-            needs: Vec::new(),
-        }],
-    )
+        after_previous,
+        key: None,
+        needs: Vec::new(),
+    });
+    draft.run(description, steps)
 }
 
 fn plan_switch(
@@ -687,7 +852,10 @@ pub fn plan_operation(
         .map(|service| match operation {
             Operation::Fetch => plan_fetch(service, git),
             Operation::Pull { dirty } => plan_pull(service, git, *dirty, job_id),
-            Operation::Push { set_upstream } => plan_push(service, git, *set_upstream),
+            Operation::Push {
+                set_upstream,
+                commit,
+            } => plan_push(service, git, *set_upstream, commit.as_ref()),
             Operation::SwitchBranch {
                 branch,
                 missing,

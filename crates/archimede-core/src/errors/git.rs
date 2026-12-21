@@ -24,6 +24,8 @@ pub enum GitOp {
     StashPop,
     /// `git push`.
     Push,
+    /// `git add` / `git commit` (push con commit).
+    Commit,
     /// Altri comandi.
     Other,
 }
@@ -72,6 +74,24 @@ const RULES: &[Rule] = &[
             "updates were rejected",
             "(fetch first)",
             "(non-fast-forward)",
+        ],
+    },
+    Rule {
+        code: codes::GIT_COMMIT_MESSAGE_MISSING,
+        ops: &[GitOp::Commit],
+        needles: &["aborting commit due to empty commit message"],
+    },
+    // Commit senza identità: git si ferma prima di creare il commit.
+    Rule {
+        code: codes::GIT_IDENTITY_MISSING,
+        ops: &[],
+        needles: &[
+            "please tell me who you are",
+            "author identity unknown",
+            "committer identity unknown",
+            "empty ident name",
+            "unable to auto-detect email address",
+            "no email was given and auto-detection is disabled",
         ],
     },
     Rule {
@@ -231,7 +251,16 @@ pub fn classify(op: GitOp, exit_code: Option<i32>, lines: &[String]) -> OpError 
                 .iter()
                 .any(|line| r.needles.iter().any(|n| line.contains(n)))
         })
-        .map_or(codes::GIT_UNKNOWN, |r| r.code);
+        .map_or(
+            // Un commit fallito senza una causa riconosciuta è quasi sempre un hook
+            // (pre-commit, commit-msg) che ha rifiutato: il suo output è nel log.
+            if op == GitOp::Commit {
+                codes::GIT_COMMIT_FAILED
+            } else {
+                codes::GIT_UNKNOWN
+            },
+            |r| r.code,
+        );
 
     let mut err = OpError::new(code);
     err.exit_code = exit_code;

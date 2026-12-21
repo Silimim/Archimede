@@ -186,6 +186,152 @@ pub fn inspect(path: &Path) -> Result<RepoInspection, String> {
     })
 }
 
+/// File da committare (preflight del push con commit).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkingChanges {
+    /// File tracciati modificati, eliminati o già nell'index.
+    pub tracked: Vec<String>,
+    /// File non tracciati (non ignorati).
+    pub untracked: Vec<String>,
+}
+
+impl WorkingChanges {
+    /// Nessuna modifica da committare con questa scelta sui non tracciati.
+    pub fn is_empty(&self, include_untracked: bool) -> bool {
+        self.tracked.is_empty() && (!include_untracked || self.untracked.is_empty())
+    }
+}
+
+/// Modifiche del working tree e dell'index rispetto a HEAD, con i file non tracciati uno
+/// per uno (`is_dirty` di gix non li considera). Solo lettura, nessun processo.
+///
+/// # Errors
+///
+/// Repository non apribile o status non calcolabile.
+pub fn working_changes(path: &Path) -> Result<WorkingChanges, String> {
+    use gix::status::index_worktree::iter::Summary;
+    use std::collections::BTreeSet;
+
+    let repo = gix::open(path).map_err(|e| e.to_string())?;
+    let iter = repo
+        .status(gix::progress::Discard)
+        .map_err(|e| e.to_string())?
+        .untracked_files(gix::status::UntrackedFiles::Files)
+        .into_iter(Vec::new())
+        .map_err(|e| e.to_string())?;
+    let mut tracked = BTreeSet::new();
+    let mut staged = BTreeSet::new();
+    let mut untracked = BTreeSet::new();
+    for item in iter {
+        match item.map_err(|e| e.to_string())? {
+            gix::status::Item::IndexWorktree(item) => {
+                let path = item.rela_path().to_str_lossy().into_owned();
+                match item.summary() {
+                    Some(Summary::Added) => {
+                        untracked.insert(path);
+                    }
+                    Some(_) => {
+                        tracked.insert(path);
+                    }
+                    None => {}
+                }
+            }
+            gix::status::Item::TreeIndex(change) => {
+                staged.insert(change.location().to_str_lossy().into_owned());
+            }
+        }
+    }
+    // Un file in stage e poi riportato com'era in HEAD nel working tree: `git add` annulla
+    // la differenza, quindi non è una modifica da committare.
+    let both: Vec<String> = staged.intersection(&tracked).cloned().collect();
+    if !both.is_empty() {
+        let head = repo.head_tree().ok();
+        if let Ok((mut pipeline, index)) = repo.filter_pipeline(None) {
+            for path in both {
+                if matches_head(&repo, &mut pipeline, &index, head.as_ref(), &path) {
+                    staged.remove(&path);
+                    tracked.remove(&path);
+                }
+            }
+        }
+    }
+    tracked.extend(staged);
+    untracked.retain(|p| !tracked.contains(p));
+    Ok(WorkingChanges {
+        tracked: tracked.into_iter().collect(),
+        untracked: untracked.into_iter().collect(),
+    })
+}
+
+/// Il file nel working tree coincide con quello in HEAD, letto come lo leggerebbe
+/// `git add` (filtri di fine riga e simili). Nel dubbio no: resta una modifica.
+fn matches_head(
+    repo: &gix::Repository,
+    pipeline: &mut gix::filter::Pipeline<'_>,
+    index: &gix::index::State,
+    head: Option<&gix::Tree<'_>>,
+    rela: &str,
+) -> bool {
+    use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
+    use std::io::Read as _;
+
+    let entry = match head.map(|tree| tree.lookup_entry_by_path(rela)) {
+        None => None,
+        Some(Ok(entry)) => entry,
+        Some(Err(_)) => return false,
+    };
+    let Some(workdir) = repo.workdir() else {
+        return false;
+    };
+    let full = workdir.join(rela);
+    let meta = match std::fs::symlink_metadata(&full) {
+        Ok(meta) => meta,
+        // Aggiunto in stage e poi cancellato: con `git add` sparisce anche dall'indice.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return entry.is_none(),
+        Err(_) => return false,
+    };
+    let Some(entry) = entry else {
+        return false;
+    };
+    if !meta.file_type().is_file() || !entry.mode().is_blob() {
+        return false;
+    }
+    // Con `core.filemode` anche il bit di esecuzione conta: `git add` lo metterebbe in stage.
+    let filemode = repo
+        .config_snapshot()
+        .boolean("core.filemode")
+        .unwrap_or(cfg!(unix));
+    if filemode && entry.mode().is_executable() != is_executable(&meta) {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(&full) else {
+        return false;
+    };
+    let mut data = Vec::new();
+    let read = match pipeline.convert_to_git(file, Path::new(rela), index) {
+        Ok(ToGitOutcome::Unchanged(mut r)) => r.read_to_end(&mut data).is_ok(),
+        Ok(ToGitOutcome::Process(mut r)) => r.read_to_end(&mut data).is_ok(),
+        Ok(ToGitOutcome::Buffer(buf)) => {
+            data.extend_from_slice(buf);
+            true
+        }
+        Err(_) => false,
+    };
+    read && gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &data)
+        .is_ok_and(|id| id == entry.object_id())
+}
+
+#[cfg(unix)]
+fn is_executable(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// `origin/feature/x` → remote `origin`, branch `feature/x` (il remote più lungo che
 /// fa da prefisso, perché anche i nomi dei remote possono contenere `/`).
 fn split_remote(short: &str, remotes: &[String]) -> Option<RemoteBranch> {

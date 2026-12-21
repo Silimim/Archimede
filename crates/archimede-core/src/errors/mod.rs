@@ -70,6 +70,9 @@ pub mod codes {
     pub const GIT_STASH_CONFLICT: &str = "GIT_STASH_CONFLICT";
     pub const GIT_PUSH_REJECTED: &str = "GIT_PUSH_REJECTED";
     pub const GIT_PUSH_DECLINED: &str = "GIT_PUSH_DECLINED";
+    pub const GIT_COMMIT_MESSAGE_MISSING: &str = "GIT_COMMIT_MESSAGE_MISSING";
+    pub const GIT_IDENTITY_MISSING: &str = "GIT_IDENTITY_MISSING";
+    pub const GIT_COMMIT_FAILED: &str = "GIT_COMMIT_FAILED";
     pub const GIT_UNKNOWN: &str = "GIT_UNKNOWN";
 
     pub const DOCKER_DAEMON_UNAVAILABLE: &str = "DOCKER_DAEMON_UNAVAILABLE";
@@ -309,7 +312,7 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         C::Git,
         false,
         "il push è stato rifiutato: il remote ha commit che non hai in locale",
-        "Nessuna modifica è stata fatta. Fai prima il pull (o integra a mano con merge o rebase), poi ripeti il push. Archimede non forza mai il push.",
+        "Il remote non è stato modificato; un commit appena creato resta in locale. Fai prima il pull (o integra a mano con merge o rebase), poi ripeti il push. Archimede non forza mai il push.",
     ),
     spec(
         GIT_PUSH_DECLINED,
@@ -317,6 +320,27 @@ pub const TAXONOMY: &[ErrorSpec] = &[
         false,
         "il server ha rifiutato il push (branch protetto o hook del server)",
         "Leggi il messaggio del server nel log: di solito serve una pull request o un permesso sul branch.",
+    ),
+    spec(
+        GIT_COMMIT_MESSAGE_MISSING,
+        C::Git,
+        false,
+        "manca il messaggio del commit",
+        "Scrivi il messaggio (o generalo con l'AI) per ogni servizio con modifiche da committare.",
+    ),
+    spec(
+        GIT_IDENTITY_MISSING,
+        C::Git,
+        false,
+        "git non conosce il tuo nome e la tua email (identità dell'autore)",
+        "Imposta l'identità con `git config --global user.name \"Nome\"` e `git config --global user.email \"tu@esempio.it\"`, poi riprova. Nessun commit è stato creato.",
+    ),
+    spec(
+        GIT_COMMIT_FAILED,
+        C::Git,
+        false,
+        "il commit non è stato creato (di solito un hook pre-commit o commit-msg l'ha rifiutato)",
+        "Leggi l'output dell'hook nel log, correggi i file indicati e riprova. Le modifiche sono ancora nel working tree, pronte per il commit.",
     ),
     spec(
         GIT_UNKNOWN,

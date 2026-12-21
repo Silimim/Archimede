@@ -158,7 +158,7 @@ export const it = {
 
   'action.switchBranch': 'Cambia branch…',
   'action.pull': 'Fetch / Pull (solo fast-forward)',
-  'action.gitPush': 'Git push dei commit',
+  'action.gitPush': 'Commit e push…',
   'action.dockerBuild': 'Docker build',
   'action.dockerPush': 'Docker push',
   'action.dockerBuildPush': 'Docker build & push',
@@ -358,9 +358,29 @@ export const it = {
 
   'gitDialog.switchTitle': 'Cambia branch',
   'gitDialog.syncTitle': 'Fetch / Pull',
-  'gitDialog.pushTitle': 'Git push',
+  'gitDialog.pushTitle': 'Commit e push',
   'gitDialog.pushHint':
-    'Pubblica i commit locali del branch corrente sul suo upstream. Mai forzato: se il remote ha commit che non hai, il push viene rifiutato e niente cambia. Le modifiche non committate restano in locale.',
+    'Pubblica i commit locali del branch corrente sul suo upstream. Mai forzato: se il remote ha commit che non hai, il push viene rifiutato e il remote resta com’era (un commit appena creato resta in locale).',
+  'gitDialog.commit': 'Committa le modifiche prima del push',
+  'gitDialog.commitOff':
+    'Le modifiche non committate restano in locale: si pubblicano solo i commit.',
+  'gitDialog.includeUntracked': 'Includi i file non tracciati',
+  'gitDialog.commitNothing':
+    'Nessuna modifica da committare: verranno pubblicati solo i commit esistenti.',
+  'gitDialog.commitFiles': '{count} file nel commit',
+  'gitDialog.commitMoreFiles': 'e altri {count}',
+  'gitDialog.commitExcluded': '{count} non tracciati esclusi',
+  'gitDialog.commitMessage': 'Messaggio del commit',
+  'gitDialog.commitMessageFor': 'Messaggio del commit di {service}',
+  'gitDialog.commitPlaceholder': 'Oggetto (una riga)\n\nDescrizione facoltativa',
+  'gitDialog.commitSubjectLong': 'Oggetto di {count} caratteri: meglio restare entro {max}.',
+  'gitDialog.generate': 'Genera con AI',
+  'gitDialog.regenerate': 'Rigenera',
+  'gitDialog.generating': 'Generazione…',
+  'gitDialog.generatedWith': 'Proposto da {model}: rileggilo prima di confermare.',
+  'gitDialog.generatedTruncated': 'Modifiche molto grandi: l’AI ha visto solo una parte del diff.',
+  'gitDialog.generateFailed': 'Messaggio non generato',
+  'gitDialog.aiUnavailable': 'Antigravity non è pronto: controlla lo stato nelle impostazioni.',
   'gitDialog.setUpstream':
     "Per i branch senza upstream: pubblicali su «origin» e imposta l'upstream",
   'gitDialog.branch': 'Branch di destinazione',
@@ -661,6 +681,11 @@ export const it = {
     'Il tuo piano Antigravity non include modelli Claude: puoi usare quelli elencati.',
   'settings.aiModelGone': 'Il modello salvato non è più nel tuo piano: agy lo rifiuterà.',
   'settings.aiModelHelp': 'Solo i modelli disponibili nel tuo piano (`agy models`).',
+  'settings.aiCommitModel': 'Modello per i messaggi di commit',
+  'settings.aiCommitModelAuto': 'Automatico: il più leggero',
+  'settings.aiCommitModelAutoNamed': 'Automatico: {model}',
+  'settings.aiCommitModelHelp':
+    'Un messaggio di commit è un compito breve: il modello a minor consumo basta e risparmia quota (un Claude Haiku, se il tuo piano lo offre).',
   'settings.aiTimeout': 'Tempo massimo per sessione (secondi)',
   'settings.aiAuto': 'Analizza automaticamente ogni errore',
   'settings.aiAutoHelp':

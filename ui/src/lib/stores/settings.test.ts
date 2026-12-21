@@ -45,6 +45,7 @@ describe('impostazioni', () => {
       onboardingDone: true,
       aiModel: ' gemini-4-hydrogen-high ',
       aiTimeoutSecs: 900,
+      aiCommitModel: ' gemini-helium-low ',
       aiAutoAnalyze: true,
       aiSkipPermissions: true,
     });
@@ -57,6 +58,7 @@ describe('impostazioni', () => {
       onboardingDone: true,
       aiModel: 'gemini-4-hydrogen-high',
       aiTimeoutSecs: 900,
+      aiCommitModel: 'gemini-helium-low',
       aiAutoAnalyze: true,
       aiSkipPermissions: true,
     });
@@ -66,6 +68,8 @@ describe('impostazioni', () => {
     expect(DEFAULT_SETTINGS.aiAutoAnalyze).toBe(false);
     expect(DEFAULT_SETTINGS.aiSkipPermissions).toBe(false);
     expect(DEFAULT_SETTINGS.aiModel).toBe('');
+    // Messaggi di commit: in automatico il modello più leggero.
+    expect(DEFAULT_SETTINGS.aiCommitModel).toBe('');
     expect(parseSettings(JSON.stringify({ aiTimeoutSecs: 5 })).aiTimeoutSecs).toBe(30);
     expect(parseSettings(JSON.stringify({ aiTimeoutSecs: 99999 })).aiTimeoutSecs).toBe(3600);
     expect(parseSettings(JSON.stringify({ aiTimeoutSecs: 'x' })).aiTimeoutSecs).toBe(600);

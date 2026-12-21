@@ -7,9 +7,16 @@
  * store dei job, qui si costruiscono solo le richieste.
  */
 import { isTauri } from '@tauri-apps/api/core';
-import { commands, events, type DirtyPolicy, type JobRequest } from '../bindings';
+import {
+  commands,
+  events,
+  type CommitMessageDraft_Serialize,
+  type DirtyPolicy,
+  type JobRequest,
+} from '../bindings';
 import {
   aiOptions,
+  commitMessageOptions,
   aiStatus,
   autoAnalysisRequest,
   fixPending,
@@ -20,7 +27,7 @@ import {
   type AiStatus,
   type ProviderHealth,
 } from '../ai';
-import { DEMO_AI_DIFF, demoAiSessions } from '../demo';
+import { DEMO_AI_DIFF, DEMO_COMMIT_MESSAGE, demoAiSessions } from '../demo';
 import { t } from '../i18n';
 import type { Job } from '../jobs';
 import { call } from '../workspace';
@@ -197,6 +204,31 @@ export class AiStore {
     const r = await call(() => commands.getAiDiff(sessionId));
     if (r.ok) this.diffs = { ...this.diffs, [sessionId]: r.data };
     return r;
+  }
+
+  /**
+   * Messaggio di commit proposto per le modifiche di un servizio (dialog del push). Il core
+   * usa il modello scelto per i commit o il più leggero disponibile; non è un job.
+   */
+  async commitMessage(
+    serviceId: string,
+    includeUntracked: boolean,
+  ): Promise<Outcome<CommitMessageDraft_Serialize>> {
+    if (!isTauri()) {
+      await new Promise((r) => setTimeout(r, 600));
+      return {
+        ok: true,
+        data: {
+          message: DEMO_COMMIT_MESSAGE,
+          model: 'gemini-helium-low',
+          usage: null,
+          truncated: false,
+        },
+      };
+    }
+    return call(() =>
+      commands.aiCommitMessage(serviceId, commitMessageOptions(settings, includeUntracked)),
+    );
   }
 
   /** Sessione aggiornata dal core (il pannello la rilegge all'apertura). */

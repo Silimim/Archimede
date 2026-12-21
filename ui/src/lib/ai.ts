@@ -3,8 +3,10 @@
  * fix e regole dell'analisi automatica. Logica pura, senza IPC (testata con Vitest).
  */
 import type {
+  AiModel,
   AiOptions_Serialize,
   AiSession_Serialize,
+  CommitMessageOptions_Deserialize,
   Confidence_Serialize,
   FixState,
   JobRequest,
@@ -54,6 +56,49 @@ export function aiOptions(prefs: AiPreferences): AiOptions_Serialize {
     timeoutSecs: clampTimeout(prefs.aiTimeoutSecs),
     skipPermissions: prefs.aiSkipPermissions,
   };
+}
+
+/**
+ * Il modello a minor consumo tra quelli di agy, come lo sceglie il core per i messaggi di
+ * commit: Claude Haiku, poi lite/nano/mini, poi flash, poi la variante `low` (parole
+ * intere: «gemini» non è «mini»). A parità vince il primo elencato.
+ */
+export function lightModel(models: readonly AiModel[]): AiModel | null {
+  const rank = (m: AiModel): number | null => {
+    const words = `${m.id} ${m.name}`.toLowerCase().split(/[^a-z0-9]+/);
+    const has = (k: string) => words.includes(k);
+    if (has('haiku')) return 0;
+    if (has('lite') || has('nano') || has('mini')) return 1;
+    if (has('flash')) return 2;
+    if (has('low')) return 3;
+    return null;
+  };
+  let best: AiModel | null = null;
+  let bestRank = Infinity;
+  for (const m of models) {
+    const r = rank(m);
+    if (r !== null && r < bestRank) {
+      best = m;
+      bestRank = r;
+    }
+  }
+  return best;
+}
+
+/** Opzioni della generazione del messaggio di commit dalle preferenze. */
+export function commitMessageOptions(
+  prefs: { aiCommitModel: string },
+  includeUntracked: boolean,
+): CommitMessageOptions_Deserialize {
+  const model = prefs.aiCommitModel.trim();
+  return { model: model === '' ? null : model, includeUntracked, timeoutSecs: null };
+}
+
+/** Oggetto del commit (prima riga) e sua lunghezza consigliata. */
+export const COMMIT_SUBJECT_MAX = 72;
+
+export function commitSubject(message: string): string {
+  return message.trimStart().split(/\r?\n/, 1)[0]?.trim() ?? '';
 }
 
 export const AI_KINDS: ReadonlySet<OperationKind> = new Set(['ai_analyze', 'ai_fix', 'ai_discard']);

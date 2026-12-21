@@ -6,7 +6,9 @@
 // Variabili d'ambiente:
 // - FAKE_AGY_SCENARIO: analyze (predefinito) | analyze-dirty | stall | fix | fix-noop |
 //   auth | hang | model (stall: come agy reale quando un permesso viene negato in
-//   headless, nessuna risposta; ripresa con --conversation, risponde)
+//   headless, nessuna risposta; ripresa con --conversation, risponde). Con lo schema del
+//   messaggio di commit (`subject`/`body` in --json-schema) risponde sempre con un
+//   messaggio, qualunque sia lo scenario.
 // - FAKE_AGY_ARGS_LOG: file in cui aggiungere, una riga JSON per chiamata, gli argomenti
 //   ricevuti e la cartella di lavoro
 // - FAKE_AGY_LOGGED_IN: "0" per far fallire `login --status`
@@ -107,6 +109,19 @@ const replay = (file) => {
     if (line.trim()) process.stdout.write(line + '\n');
   }
 };
+
+if ((valueOf('--json-schema') ?? '').includes('"subject"')) {
+  if (mode !== 'plan') {
+    console.error(`fake-agy: il messaggio di commit deve usare --mode plan (ricevuto ${mode})`);
+    process.exit(3);
+  }
+  init();
+  step(0, { state: 'DONE', step_type: 'user_input' });
+  const message = { subject: 'Aggiorna il README', body: 'Descrive meglio il servizio.' };
+  step(1, { state: 'DONE', step_type: 'agent_response', text_delta: JSON.stringify(message) });
+  result(JSON.stringify(message), message);
+  process.exit(0);
+}
 
 switch (scenario) {
   case 'stall': {

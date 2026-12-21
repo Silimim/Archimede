@@ -14,6 +14,7 @@ mod ai_ops;
 mod ai_plan;
 pub mod ai_session;
 pub mod clock;
+pub mod commit_message;
 pub mod config;
 mod docker_ops;
 mod docker_plan;
@@ -54,6 +55,7 @@ use crate::adapters::git::cli::stale_lock;
 use crate::adapters::git::inspect;
 use crate::adapters::github::api::GithubApi;
 use crate::adapters::github::monitor::CiFailure;
+use crate::errors::OpError;
 use crate::logs::{LogLine, LogPage, LogStore, Redactor};
 use crate::{Database, Error, Result};
 
@@ -628,6 +630,104 @@ impl Engine {
         self.ai_health(false, true).await
     }
 
+    /// Messaggio di commit proposto dall'AI per le modifiche di un servizio (push con
+    /// commit, §7.2.1). Non è un job: legge il diff, chiede una sola risposta al modello
+    /// più leggero disponibile (o a quello scelto) e non tocca il repository.
+    ///
+    /// # Errors
+    ///
+    /// `NODE_NOT_FOUND`; `AI_COMMIT_SERVICE` se il nodo non è un solo servizio;
+    /// `AI_NOTHING_TO_COMMIT` senza modifiche; codici `AI_*`, `GIT_*` ed `ENV_GIT_MISSING`
+    /// della tassonomia (§8.3).
+    pub async fn ai_commit_message(
+        &self,
+        node_id: &str,
+        options: commit_message::CommitMessageOptions,
+    ) -> Result<commit_message::CommitMessageDraft> {
+        let node = self.inner.resolver.resolve(node_id)?;
+        let [service] = node.services.as_slice() else {
+            return Err(Error::invalid(
+                "AI_COMMIT_SERVICE",
+                "il messaggio di commit si genera per un servizio alla volta",
+            ));
+        };
+        let health = self.ai_health_for_preflight().await;
+        if !health.ready() {
+            return Err(op_error(
+                health
+                    .error
+                    .unwrap_or_else(|| OpError::new(crate::errors::codes::AI_UNKNOWN)),
+            ));
+        }
+        let git = self.inner.git_cli().await.map_err(op_error)?;
+        let repo = PathBuf::from(&service.path);
+        let inspection = {
+            let repo = repo.clone();
+            tokio::task::spawn_blocking(move || crate::adapters::git::inspect::inspect(&repo))
+                .await
+                .map_err(|e| Error::invalid("INTERNAL_PANIC", e.to_string()))?
+                .map_err(|m| {
+                    op_error(OpError::new(crate::errors::codes::GIT_REPO_INVALID).with_detail(m))
+                })?
+        };
+        let changes = commit_message::collect(
+            &git,
+            &repo,
+            &service.name,
+            inspection.branch.clone(),
+            inspection.unborn,
+            options.include_untracked,
+            self.inner.logs.redactor(),
+        )
+        .await
+        .map_err(op_error)?;
+        if changes.empty {
+            return Err(Error::invalid(
+                "AI_NOTHING_TO_COMMIT",
+                "non ci sono modifiche da committare",
+            ));
+        }
+        let model = match options.model.filter(|m| !m.trim().is_empty()) {
+            Some(model) => Some(model),
+            None => self.light_model().await,
+        };
+        let timeout = options
+            .timeout_secs
+            .map_or(commit_message::DEFAULT_TIMEOUT, |s| {
+                Duration::from_secs(u64::from(s.max(10)))
+            });
+        let request = commit_message::request(&repo, &changes, model, timeout);
+        let outcome = self
+            .inner
+            .ai_provider()
+            .analyze(request, commit_message::run())
+            .await
+            .map_err(op_error)?;
+        let message = outcome.commit_message.ok_or_else(|| {
+            Error::invalid(
+                "AI_UNKNOWN",
+                "Antigravity non ha proposto un messaggio di commit",
+            )
+        })?;
+        Ok(commit_message::CommitMessageDraft {
+            message: message.text(),
+            model: outcome.model,
+            usage: outcome.usage,
+            truncated: changes.input.truncated,
+        })
+    }
+
+    /// Il modello più leggero offerto dal provider (dai modelli della verifica, letti una
+    /// volta e tenuti per 10 minuti); `None`: nessun candidato, decide la CLI.
+    async fn light_model(&self) -> Option<String> {
+        let health = self.ai_health(true, false).await;
+        health
+            .models
+            .as_deref()
+            .and_then(crate::adapters::ai::light_model)
+            .map(|m| m.id.clone())
+    }
+
     /// Le ultime sessioni AI, dalla più recente.
     ///
     /// # Errors
@@ -795,13 +895,19 @@ impl Engine {
             JobRequest::Push {
                 node_id,
                 set_upstream,
+                commit,
                 policy,
             } => simple(
                 node_id,
                 Operation::Push {
                     set_upstream: *set_upstream,
+                    commit: commit.clone(),
                 },
-                "Git push",
+                if commit.is_some() {
+                    "Commit & push"
+                } else {
+                    "Git push"
+                },
                 *policy,
             ),
             JobRequest::SwitchBranch {
@@ -1019,6 +1125,17 @@ fn services_where(job: &JobRecord, pred: impl Fn(&StepRecord) -> bool) -> Vec<Se
         .collect()
 }
 
+/// Un errore della tassonomia (§8.3) verso la UI: codice stabile e messaggio con il
+/// dettaglio dello strumento.
+fn op_error(err: OpError) -> Error {
+    let code = crate::errors::lookup(&err.code).map_or("INTERNAL_UNKNOWN", |s| s.code);
+    let message = match err.detail.as_deref().filter(|d| !d.is_empty()) {
+        Some(detail) => format!("{}: {detail}", err.message),
+        None => err.message,
+    };
+    Error::invalid(code, message)
+}
+
 fn rollback_target(step: &StepRecord, switch_back: bool) -> RollbackTarget {
     RollbackTarget {
         service_id: step.service.id.clone(),
@@ -1039,7 +1156,8 @@ fn placeholder_action(operation: &Operation) -> StepAction {
     match operation {
         Operation::Fetch => StepAction::GitFetch,
         Operation::Pull { .. } => StepAction::GitPull { stash: None },
-        Operation::Push { set_upstream } => StepAction::GitPush {
+        Operation::Push { set_upstream, .. } => StepAction::GitPush {
+            source: None,
             remote: String::new(),
             branch: String::new(),
             set_upstream: *set_upstream,
@@ -1084,7 +1202,10 @@ fn placeholder_label(operation: &Operation) -> String {
     match operation {
         Operation::Fetch => "Fetch".into(),
         Operation::Pull { .. } => "Pull".into(),
-        Operation::Push { .. } => "Git push".into(),
+        Operation::Push { commit: None, .. } => "Git push".into(),
+        Operation::Push {
+            commit: Some(_), ..
+        } => "Commit & push".into(),
         Operation::SwitchBranch { branch, .. } => format!("Cambio branch → {branch}"),
         Operation::Rollback { .. } => "Rollback".into(),
         Operation::RestoreStashes { .. } => "Ripristino stash".into(),
@@ -1383,7 +1504,7 @@ mod tests {
     use super::model::{DockerMode, JobPlan, ServicePlan};
     use super::plan::PlannedStep;
     use super::*;
-    use crate::errors::{OpError, codes};
+    use crate::errors::codes;
 
     fn service(id: &str) -> ServiceRef {
         ServiceRef {
@@ -1402,6 +1523,7 @@ mod tests {
             will_stash: false,
             checks: Vec::new(),
             images: Vec::new(),
+            commit: None,
             outcome,
         }
     }

@@ -4,9 +4,12 @@ import {
   aiStatus,
   autoAnalysisRequest,
   clampTimeout,
+  commitMessageOptions,
+  commitSubject,
   fixPending,
   isAiJob,
   latestSession,
+  lightModel,
   parseDiff,
   pendingFix,
   upsertSession,
@@ -218,5 +221,41 @@ describe('analisi automatica (D6)', () => {
     ).toBeNull();
     expect(isAiJob('ai_fix')).toBe(true);
     expect(isAiJob('pull')).toBe(false);
+  });
+});
+
+describe('messaggi di commit', () => {
+  const models = (ids: string[]) =>
+    ids.map((id) => ({ id, name: id, claude: id.includes('claude') }));
+
+  it('sceglie il modello più leggero come il core', () => {
+    expect(
+      lightModel(
+        models([
+          'gemini-helium-high',
+          'gemini-helium-low',
+          'gemini-4-hydrogen-high',
+          'gemini-4-hydrogen-low',
+        ]),
+      )?.id,
+    ).toBe('gemini-helium-low');
+    expect(lightModel(models(['gemini-4-hydrogen-low', 'claude-haiku-5-5']))?.id).toBe(
+      'claude-haiku-5-5',
+    );
+    // «gemini» non è «mini».
+    expect(lightModel(models(['gemini-4-hydrogen-high', 'claude-opus-5-5']))).toBeNull();
+  });
+
+  it('opzioni dalle preferenze e oggetto del messaggio', () => {
+    expect(commitMessageOptions({ aiCommitModel: '  ' }, true)).toEqual({
+      model: null,
+      includeUntracked: true,
+      timeoutSecs: null,
+    });
+    expect(commitMessageOptions({ aiCommitModel: 'gemini-helium-low' }, false).model).toBe(
+      'gemini-helium-low',
+    );
+    expect(commitSubject('\n  Aggiorna il README \r\n\nCorpo')).toBe('Aggiorna il README');
+    expect(commitSubject('')).toBe('');
   });
 });

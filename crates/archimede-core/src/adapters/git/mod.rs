@@ -183,6 +183,29 @@ fn remote_url(repo: &gix::Repository) -> Option<String> {
     ))
 }
 
+/// Ahead/behind di HEAD rispetto a un riferimento (es. `refs/remotes/origin/main`), con i
+/// soli dati locali. `Ok(None)` se il riferimento o HEAD non esistono.
+///
+/// # Errors
+///
+/// Un messaggio leggibile se il repository non è apribile o il calcolo fallisce.
+pub fn ahead_behind_ref(path: &Path, reference: &str) -> Result<Option<(u32, u32)>, String> {
+    let repo = gix::open(path).map_err(|e| format!("repository non apribile: {e}"))?;
+    let Ok(head) = repo.head_id() else {
+        return Ok(None);
+    };
+    let target = repo
+        .try_find_reference(reference)
+        .map_err(|e| e.to_string())?
+        .map(|mut r| r.peel_to_id().map(gix::Id::detach))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    match target {
+        Some(target) => ahead_behind(&repo, head.detach(), target).map(Some),
+        None => Ok(None),
+    }
+}
+
 /// Commit raggiungibili da `local` ma non da `upstream` (ahead) e viceversa (behind).
 fn ahead_behind(
     repo: &gix::Repository,

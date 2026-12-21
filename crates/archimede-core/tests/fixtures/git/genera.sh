@@ -108,3 +108,26 @@ save GIT_PUSH_DECLINED__pre_receive push $G push -- origin HEAD:refs/heads/main
 cd / && rm -rf "$W"
 # percorsi temporanei anonimizzati
 sed -i -E "s#$(printf '%s' "$W" | sed 's#[.]#\\.#g')#/tmp/fixture#g; s#C:/Users/[^/]+/AppData/Local/Temp/tmp\.[A-Za-z0-9]+#/tmp/fixture#g" "$OUT"/*.txt
+# commit (git push con commit): identità mancante, hook pre-commit che rifiuta.
+# Si salvano stdout e stderr: «nothing to commit» e l'output degli hook arrivano su stdout.
+W2="$(mktemp -d)"
+save_all() { # name op cmd...
+  local name="$1" op="$2"; shift 2
+  local out; out=$("$@" 2>&1); local code=$?
+  { echo "# op: $op"; echo "# exit: $code"; echo "# git: $(git --version)"; echo "# stream: stdout+stderr"; printf '%s\n' "$out"; } > "$OUT/$name.txt"
+  echo "$name -> exit $code"
+}
+cd "$W2" && git -c init.defaultBranch=main init -q anonimo && cd anonimo
+echo uno > a.txt && git add a.txt
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL
+HOME="$W2" XDG_CONFIG_HOME="$W2" GIT_CONFIG_NOSYSTEM=1 \
+  save_all GIT_IDENTITY_MISSING__commit commit git -c color.ui=never -c user.useConfigOnly=true commit -m "primo commit"
+cd "$W2" && $G init -q hook && cd hook
+echo uno > a.txt && $G add a.txt && $G commit -qm uno
+printf '#!/bin/sh\necho "lint: 2 errori in a.txt" >&2\nexit 1\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+echo due > a.txt && $G add -A
+save_all GIT_COMMIT_FAILED__pre_commit_hook commit $G commit -m "secondo commit"
+rm .git/hooks/pre-commit
+save_all GIT_COMMIT_MESSAGE_MISSING__empty commit $G commit -m ""
+cd / && rm -rf "$W2"
+sed -i -E "s#$(printf '%s' "$W2" | sed 's#[.]#\\.#g')#/tmp/fixture#g; s#C:/Users/[^/]+/AppData/Local/Temp/tmp\.[A-Za-z0-9]+#/tmp/fixture#g" "$OUT"/GIT_IDENTITY_MISSING__commit.txt "$OUT"/GIT_COMMIT_FAILED__pre_commit_hook.txt "$OUT"/GIT_COMMIT_MESSAGE_MISSING__empty.txt

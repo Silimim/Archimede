@@ -25,10 +25,11 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use super::prompt::DIAGNOSIS_SCHEMA;
+use super::prompt::{COMMIT_SCHEMA, DIAGNOSIS_SCHEMA};
 use super::stream::{RawResult, StreamCollector, is_permission_text};
 use super::{
-    AiMode, AiModel, AiOutcome, AiProvider, AiRequest, AiRun, AiUsage, BoxFuture, ProviderHealth,
+    AiMode, AiModel, AiOutcome, AiOutput, AiProvider, AiRequest, AiRun, AiUsage, BoxFuture,
+    ProviderHealth,
 };
 use crate::errors::{OpError, codes};
 use crate::logs::Stream;
@@ -195,11 +196,12 @@ impl AntigravityProvider {
     /// in headless, chiede una volta la risposta nella stessa conversazione.
     async fn execute(&self, req: AiRequest, run: AiRun) -> Result<AiOutcome, OpError> {
         let (first, stalled) = self.execute_once(&req, &run, false).await?;
-        let Some(conversation) = first
-            .conversation_id
-            .clone()
-            .filter(|_| stalled && first.response.trim().is_empty() && first.diagnosis.is_none())
-        else {
+        let Some(conversation) = first.conversation_id.clone().filter(|_| {
+            stalled
+                && first.response.trim().is_empty()
+                && first.diagnosis.is_none()
+                && first.commit_message.is_none()
+        }) else {
             return Ok(first);
         };
         run.log.line(
@@ -269,7 +271,7 @@ impl AntigravityProvider {
             use std::io::Write as _;
             let _ = raw.flush();
         }
-        let command = Some(format!("agy -p … ({})", mode_label(req.mode)));
+        let command = Some(format!("agy -p … ({})", request_label(req)));
         let stderr = std::mem::take(&mut *lock(&sink.stderr));
         let collector = std::mem::take(&mut *lock(&sink.collector));
         let with_command = |mut err: OpError| {
@@ -307,7 +309,12 @@ impl AntigravityProvider {
                 AiOutcome {
                     conversation_id: collector.conversation_id,
                     model: collector.model.or_else(|| req.model.clone()),
-                    diagnosis: req.structured.then(|| result.diagnosis()).flatten(),
+                    diagnosis: (req.output == AiOutput::Diagnosis)
+                        .then(|| result.diagnosis())
+                        .flatten(),
+                    commit_message: (req.output == AiOutput::CommitMessage)
+                        .then(|| result.commit_message())
+                        .flatten(),
                     usage: result.usage(),
                     duration_secs: result.duration_seconds,
                     response: result.response,
@@ -341,6 +348,7 @@ fn merge_outcomes(first: AiOutcome, second: AiOutcome) -> AiOutcome {
         model: second.model.or(first.model),
         response: second.response,
         diagnosis: second.diagnosis,
+        commit_message: second.commit_message,
         usage,
         duration_secs: match (first.duration_secs, second.duration_secs) {
             (Some(a), Some(b)) => Some(a + b),
@@ -361,10 +369,11 @@ fn default_install() -> Option<PathBuf> {
     candidate.filter(|p| p.is_file())
 }
 
-fn mode_label(mode: AiMode) -> &'static str {
-    match mode {
-        AiMode::Analyze => "analisi",
-        AiMode::Fix => "fix",
+fn request_label(req: &AiRequest) -> &'static str {
+    match (req.mode, req.output) {
+        (_, AiOutput::CommitMessage) => "messaggio di commit",
+        (AiMode::Analyze, _) => "analisi",
+        (AiMode::Fix, _) => "fix",
     }
 }
 
@@ -403,9 +412,16 @@ pub fn build_args(req: &AiRequest) -> Vec<OsString> {
         "--print-timeout".into(),
         format!("{}s", req.timeout.as_secs().max(1)).into(),
     ];
-    if req.structured {
-        args.push("--json-schema".into());
-        args.push(DIAGNOSIS_SCHEMA.into());
+    match req.output {
+        AiOutput::Text => {}
+        AiOutput::Diagnosis => {
+            args.push("--json-schema".into());
+            args.push(DIAGNOSIS_SCHEMA.into());
+        }
+        AiOutput::CommitMessage => {
+            args.push("--json-schema".into());
+            args.push(COMMIT_SCHEMA.into());
+        }
     }
     if let Some(model) = req.model.as_deref().filter(|m| !m.trim().is_empty()) {
         args.push("--model".into());
@@ -450,6 +466,12 @@ pub fn settings_json(req: &AiRequest) -> String {
     for repo in &req.repos {
         deny.push(path("read_file", &repo.join(".git")));
         deny.push(path("write_file", &repo.join(".git")));
+    }
+    if req.read_dirs.is_empty() && req.repos.is_empty() {
+        // Nessuna cartella da leggere (messaggio di commit: il diff è nel prompt). Senza
+        // una regola la lettura sarebbe una richiesta "ask" e la sessione resterebbe
+        // senza risposta.
+        deny.push("read_file(*)".into());
     }
     match req.mode {
         AiMode::Analyze => {
@@ -641,7 +663,7 @@ mod tests {
             model: None,
             timeout: Duration::from_secs(600),
             conversation: None,
-            structured: true,
+            output: AiOutput::Diagnosis,
             skip_permissions: false,
             raw_log: None,
         }
@@ -704,7 +726,7 @@ mod tests {
         let mut req = request(AiMode::Fix);
         req.model = Some("claude-opus-5-5".into());
         req.conversation = Some("conv-1".into());
-        req.structured = false;
+        req.output = AiOutput::Text;
         req.skip_permissions = true;
         req.repos.push(PathBuf::from("/ws/shop/web"));
         let args = strings(&build_args(&req));
@@ -750,6 +772,30 @@ mod tests {
             value_of(&args, "--settings")
                 .unwrap()
                 .contains("command(*)")
+        );
+    }
+
+    #[test]
+    fn commit_message_args_forbid_every_action() {
+        let mut req = request(AiMode::Analyze);
+        req.output = AiOutput::CommitMessage;
+        req.repos.clear();
+        req.read_dirs.clear();
+        let args = strings(&build_args(&req));
+        assert_eq!(value_of(&args, "--mode"), Some("plan"));
+        assert_eq!(value_of(&args, "--json-schema"), Some(COMMIT_SCHEMA));
+        assert!(!args.iter().any(|a| a == "--add-dir"));
+        let settings: serde_json::Value =
+            serde_json::from_str(value_of(&args, "--settings").unwrap()).unwrap();
+        let deny = settings["permissions"]["deny"].as_array().unwrap();
+        for rule in ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)"] {
+            assert!(deny.iter().any(|r| r == rule), "{rule}");
+        }
+        assert!(
+            settings["permissions"]["allow"]
+                .as_array()
+                .unwrap()
+                .is_empty()
         );
     }
 

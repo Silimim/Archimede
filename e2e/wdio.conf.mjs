@@ -91,6 +91,7 @@ export const config = {
     './specs/02-context-menu.e2e.mjs',
     './specs/03-git-job.e2e.mjs',
     './specs/04-error-report-ai.e2e.mjs',
+    './specs/05-commit-push.e2e.mjs',
   ],
   maxInstances: 1,
   capabilities: [

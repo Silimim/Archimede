@@ -5,7 +5,11 @@
 //!   modifica), con stash automatico facoltativo: le modifiche vengono messe da parte prima
 //!   del pull e ripristinate subito dopo, anche se il pull fallisce; se il ripristino va in
 //!   conflitto lo stash resta conservato (`GIT_STASH_CONFLICT`, ripristinabile dal report);
-//! - push: `git push -- <remote> HEAD:refs/heads/<branch>`, mai forzato (rifiuto →
+//! - commit (prima del push, se richiesto): `git add -A` (o `-u` senza i file non
+//!   tracciati) e `git commit -m <messaggio>`, con gli hook del repository attivi (rifiuto
+//!   di un hook → `GIT_COMMIT_FAILED`, identità mancante → `GIT_IDENTITY_MISSING`);
+//! - push: `git push -- <remote> refs/heads/<locale>:refs/heads/<branch>` (il branch
+//!   locale visto dal preflight, non HEAD), mai forzato (rifiuto →
 //!   `GIT_PUSH_REJECTED` o `GIT_PUSH_DECLINED`, nessuna modifica);
 //! - cambio branch: branch di partenza registrato **prima** di toccare qualcosa, stash
 //!   automatico facoltativo, `git switch`; se il cambio fallisce e lo stash era stato
@@ -36,11 +40,17 @@ pub(crate) async fn execute(
             Ok(None)
         }
         StepAction::GitPull { stash } => pull(ctx, stash.as_deref()).await,
+        StepAction::GitCommit {
+            message,
+            include_untracked,
+            branch,
+        } => commit(ctx, message, *include_untracked, branch.as_deref()).await,
         StepAction::GitPush {
+            source,
             remote,
             branch,
             set_upstream,
-        } => push(ctx, remote, branch, *set_upstream).await,
+        } => push(ctx, source.as_deref(), remote, branch, *set_upstream).await,
         StepAction::GitSwitch {
             branch,
             mode,
@@ -178,18 +188,102 @@ async fn stash_changes<'a>(
     }
 }
 
+async fn commit(
+    ctx: &StepContext,
+    message: &str,
+    include_untracked: bool,
+    branch: Option<&str>,
+) -> Result<Option<String>, OpError> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err(OpError::new(codes::GIT_COMMIT_MESSAGE_MISSING));
+    }
+    ensure_unlocked(ctx).await?;
+    // Il push pubblica il branch del preflight: il commit deve finire lì, altrimenti
+    // resterebbe su un altro branch senza essere pubblicato.
+    if let Some(expected) = branch {
+        let repo = inspect_repo(ctx).await?;
+        if repo.detached || repo.branch.as_deref() != Some(expected) {
+            let current = repo.branch.as_deref().unwrap_or("HEAD staccato");
+            return Err(OpError::new(codes::GIT_COMMIT_FAILED).with_detail(format!(
+                "il branch è cambiato dopo il preflight ({expected} → {current}): nessun commit fatto"
+            )));
+        }
+    }
+    let add: &[&str] = if include_untracked {
+        &["add", "-A"]
+    } else {
+        &["add", "-u"]
+    };
+    git_ok(ctx, GitOp::Commit, add).await?;
+    // Niente da committare si decide dall'indice, non dal testo di `git commit` (un hook
+    // potrebbe stampare qualsiasi cosa): `--quiet` esce con 0 se l'indice è uguale a HEAD.
+    let staged = ctx
+        .git(
+            &[
+                "diff",
+                "--cached",
+                "--quiet",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--ignore-submodules=none",
+            ],
+            false,
+        )
+        .await?;
+    match staged.exit_code() {
+        Some(0) => {
+            ctx.log
+                .system("Niente da committare: il push pubblica i commit già presenti");
+            return Ok(Some("niente da committare".to_owned()));
+        }
+        Some(1) => {}
+        code => {
+            let mut err = classify(GitOp::Commit, code, &staged.tail);
+            err.command = Some(staged.command.clone());
+            return Err(err);
+        }
+    }
+    // Programma + argomenti: il messaggio è il valore di `-m`, mai interpretato.
+    let out = ctx.git(&["commit", "-m", message], false).await?;
+    if out.success() {
+        return Ok(Some(commit_note(&out.tail, message)));
+    }
+    let mut err = classify(GitOp::Commit, out.exit_code(), &out.tail);
+    err.command = Some(out.command.clone());
+    Err(err)
+}
+
+/// `[main 1a2b3c4] oggetto` → `commit 1a2b3c4 «oggetto»`.
+fn commit_note(lines: &[String], message: &str) -> String {
+    let subject = message.lines().next().unwrap_or_default();
+    let hash = lines.iter().find_map(|l| {
+        let inner = l.trim().strip_prefix('[')?.split_once(']')?.0;
+        inner.split_whitespace().last().map(ToOwned::to_owned)
+    });
+    match hash {
+        Some(hash) => format!("commit {hash} «{subject}»"),
+        None => format!("commit «{subject}»"),
+    }
+}
+
 async fn push(
     ctx: &StepContext,
+    source: Option<&str>,
     remote: &str,
     branch: &str,
     set_upstream: bool,
 ) -> Result<Option<String>, OpError> {
     validate_branch_name(branch)?;
+    if let Some(source) = source {
+        validate_branch_name(source)?;
+    }
     if remote.is_empty() || remote.starts_with('-') {
         return Err(OpError::new(codes::GIT_REMOTE_NOT_FOUND)
             .with_detail(format!("nome del remote non ammesso: «{remote}»")));
     }
-    let refspec = format!("HEAD:refs/heads/{branch}");
+    let source = source.map_or_else(|| "HEAD".to_owned(), |s| format!("refs/heads/{s}"));
+    let refspec = format!("{source}:refs/heads/{branch}");
     let mut args = vec!["push"];
     if set_upstream {
         args.push("--set-upstream");

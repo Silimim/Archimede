@@ -5,7 +5,7 @@
   import { glass } from '../glass/runtime.svelte';
   import { TIERS, type Quality } from '../glass/tier';
   import { t, type MessageKey } from '../i18n';
-  import { AI_TIMEOUT_MAX, AI_TIMEOUT_MIN, clampTimeout } from '../ai';
+  import { AI_TIMEOUT_MAX, AI_TIMEOUT_MIN, clampTimeout, lightModel } from '../ai';
   import { ai } from '../stores/ai.svelte';
   import { clockTime } from '../github';
   import { github } from '../stores/github.svelte';
@@ -48,6 +48,12 @@
   const MOTIONS: MotionPreference[] = ['auto', 'full', 'reduced'];
 
   const models = $derived(ai.health?.models ?? null);
+  /** Il modello che il core sceglierebbe in automatico per i messaggi di commit. */
+  const autoCommitModel = $derived(models ? lightModel(models) : null);
+  const unknownCommitModel = $derived(
+    settings.aiCommitModel !== '' &&
+      (models === null || !models.some((m) => m.id === settings.aiCommitModel)),
+  );
   const claudeModels = $derived(models?.filter((m) => m.claude) ?? []);
   /** Il modello salvato non è più nel piano: resta selezionabile, segnalato. */
   const unknownModel = $derived(
@@ -334,6 +340,27 @@
           {t('settings.aiModelHelp')}
         {/if}
       </p>
+
+      <label class="field">
+        <span>{t('settings.aiCommitModel')}</span>
+        <select
+          value={settings.aiCommitModel}
+          onchange={(e) => settings.update({ aiCommitModel: e.currentTarget.value })}
+        >
+          <option value="">
+            {autoCommitModel
+              ? t('settings.aiCommitModelAutoNamed', { model: autoCommitModel.name })
+              : t('settings.aiCommitModelAuto')}
+          </option>
+          {#each models ?? [] as m (m.id)}
+            <option value={m.id}>{m.name}</option>
+          {/each}
+          {#if unknownCommitModel}
+            <option value={settings.aiCommitModel}>{settings.aiCommitModel}</option>
+          {/if}
+        </select>
+      </label>
+      <p class="hint">{t('settings.aiCommitModelHelp')}</p>
 
       <label class="field">
         <span>{t('settings.aiTimeout')}</span>

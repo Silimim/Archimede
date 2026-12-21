@@ -70,8 +70,25 @@ pub enum StepAction {
         #[serde(default)]
         stash: Option<String>,
     },
-    /// `git push -- <remote> HEAD:refs/heads/<branch>` (mai forzato).
+    /// `git add -A` (o `-u`) e `git commit -m <messaggio>` prima del push. Gli hook del
+    /// repository restano attivi.
+    GitCommit {
+        /// Messaggio.
+        message: String,
+        /// Comprende i file non tracciati.
+        include_untracked: bool,
+        /// Branch visto dal preflight, lo stesso che il push pubblica: se HEAD si è spostato
+        /// il commit non parte. Assente (job del journal precedenti): nessun controllo.
+        #[serde(default)]
+        branch: Option<String>,
+    },
+    /// `git push -- <remote> refs/heads/<source>:refs/heads/<branch>` (mai forzato).
     GitPush {
+        /// Branch locale visto dal preflight: si pubblica quello anche se nel frattempo
+        /// HEAD si è spostato (es. un cambio di branch tra commit e push). Assente (job
+        /// del journal precedenti): `HEAD`.
+        #[serde(default)]
+        source: Option<String>,
         /// Remote.
         remote: String,
         /// Branch remoto.
@@ -169,6 +186,7 @@ impl StepAction {
         match self {
             Self::GitFetch => "git_fetch",
             Self::GitPull { .. } => "git_pull",
+            Self::GitCommit { .. } => "git_commit",
             Self::GitPush { .. } => "git_push",
             Self::GitSwitch { .. } => "git_branch",
             Self::GitRestoreStash { .. } => "git_stash",
@@ -191,6 +209,7 @@ impl StepAction {
         match self {
             Self::GitFetch => &["git_fetch"],
             Self::GitPull { .. } => &["git_fetch", "git_pull"],
+            Self::GitCommit { .. } => &["git_commit"],
             Self::GitPush { .. } => &["git_push"],
             Self::GitSwitch { .. } => &["git_branch"],
             Self::GitRestoreStash { .. } => &["git_stash"],

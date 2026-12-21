@@ -47,8 +47,12 @@ export async function ensureMsedgedriver(version = webview2Version()) {
   }
   const zip = join(dir, 'edgedriver_win64.zip');
   writeFileSync(zip, Buffer.from(await response.arrayBuffer()));
-  // tar di Windows (bsdtar) estrae anche gli zip.
-  const extracted = spawnSync('tar', ['-xf', zip, '-C', dir], { stdio: 'inherit' });
+  // tar di Windows (bsdtar) estrae anche gli zip. Percorso assoluto: da Git Bash il primo
+  // `tar` nel PATH è GNU tar, che gli zip non li legge.
+  const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+  const extracted = spawnSync(existsSync(tar) ? tar : 'tar', ['-xf', zip, '-C', dir], {
+    stdio: 'inherit',
+  });
   if (extracted.status !== 0 || !existsSync(exe)) {
     throw new Error(`estrazione di ${zip} fallita`);
   }

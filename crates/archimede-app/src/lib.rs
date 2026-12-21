@@ -68,6 +68,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_ai_session,
             commands::get_ai_diff,
             commands::accept_ai_fix,
+            commands::ai_commit_message,
             commands::github_auth_status,
             commands::set_github_token,
             commands::github_watch,

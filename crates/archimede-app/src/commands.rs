@@ -17,6 +17,7 @@ use archimede_core::adapters::github::model::GithubServiceStatus;
 use archimede_core::discovery::Workspace;
 use archimede_core::engine::Engine;
 use archimede_core::engine::ai_session::AiSession;
+use archimede_core::engine::commit_message::{CommitMessageDraft, CommitMessageOptions};
 use archimede_core::engine::model::{BranchUnion, JobPlan, JobRequest, JobSummary};
 use archimede_core::logs::{LogBatch, LogPage, batch_lines};
 use archimede_core::model::{
@@ -558,6 +559,20 @@ pub async fn accept_ai_fix(
     session_id: String,
 ) -> Result<AiSession, CommandError> {
     Ok(engine(&state)?.ai_accept(&session_id)?)
+}
+
+/// Messaggio di commit proposto dall'AI per le modifiche di un servizio (dialog del push
+/// con commit). Usa il modello scelto per i commit o il più leggero disponibile; non tocca
+/// il repository.
+#[tauri::command]
+pub async fn ai_commit_message(
+    state: State<'_, CoreState>,
+    service_id: String,
+    options: CommitMessageOptions,
+) -> Result<CommitMessageDraft, CommandError> {
+    Ok(engine(&state)?
+        .ai_commit_message(&service_id, options)
+        .await?)
 }
 
 // --- GitHub (Fase 6) -----------------------------------------------------------------------
