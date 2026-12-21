@@ -43,6 +43,12 @@ microservizi, con gestione errori al centro e analisi AI tramite Antigravity CLI
   dalle immagini da cui partono) e `engine/docker_ops.rs` (argomenti di `buildx build` e
   `push`; i build arg segreti passano come variabili d'ambiente del processo, mai negli
   argomenti, e sono oscurati nei log). Lock del repository: git esclusivo, build condiviso.
+  Commit e push (§7.2.1): `Operation::Push { commit }` aggiunge lo step `GitCommit` prima del
+  push (`git_ops.rs`); il preflight legge i file da committare con gix
+  (`inspect::working_changes`, anche i non tracciati) e li mette in `ServicePlan.commit`.
+  Il messaggio generato dall'AI non è un job: `Engine::ai_commit_message`
+  (`engine/commit_message.rs`) mette diff redatto e limitato nel prompt, vieta ogni azione
+  ad agy e usa il modello scelto o il più leggero (`adapters::ai::light_model`).
   Fase 5 (AI, §9): `adapters/ai` (trait `AiProvider`; `AntigravityProvider` con argomenti di
   `agy`, regole di permesso in `--settings`, stato via `--version`/`login --status`/`models`;
   `stream.rs` parser dello stream JSON; `prompt.rs` template §9.3 e schema della diagnosi),

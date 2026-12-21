@@ -186,6 +186,67 @@ pub fn inspect(path: &Path) -> Result<RepoInspection, String> {
     })
 }
 
+/// File da committare (preflight del push con commit).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkingChanges {
+    /// File tracciati modificati, eliminati o già nell'index.
+    pub tracked: Vec<String>,
+    /// File non tracciati (non ignorati).
+    pub untracked: Vec<String>,
+}
+
+impl WorkingChanges {
+    /// Nessuna modifica da committare con questa scelta sui non tracciati.
+    pub fn is_empty(&self, include_untracked: bool) -> bool {
+        self.tracked.is_empty() && (!include_untracked || self.untracked.is_empty())
+    }
+}
+
+/// Modifiche del working tree e dell'index rispetto a HEAD, con i file non tracciati uno
+/// per uno (`is_dirty` di gix non li considera). Solo lettura, nessun processo.
+///
+/// # Errors
+///
+/// Repository non apribile o status non calcolabile.
+pub fn working_changes(path: &Path) -> Result<WorkingChanges, String> {
+    use gix::status::index_worktree::iter::Summary;
+    use std::collections::BTreeSet;
+
+    let repo = gix::open(path).map_err(|e| e.to_string())?;
+    let iter = repo
+        .status(gix::progress::Discard)
+        .map_err(|e| e.to_string())?
+        .untracked_files(gix::status::UntrackedFiles::Files)
+        .into_iter(Vec::new())
+        .map_err(|e| e.to_string())?;
+    let mut tracked = BTreeSet::new();
+    let mut untracked = BTreeSet::new();
+    for item in iter {
+        match item.map_err(|e| e.to_string())? {
+            gix::status::Item::IndexWorktree(item) => {
+                let path = item.rela_path().to_str_lossy().into_owned();
+                match item.summary() {
+                    Some(Summary::Added) => {
+                        untracked.insert(path);
+                    }
+                    Some(_) => {
+                        tracked.insert(path);
+                    }
+                    None => {}
+                }
+            }
+            gix::status::Item::TreeIndex(change) => {
+                tracked.insert(change.location().to_str_lossy().into_owned());
+            }
+        }
+    }
+    untracked.retain(|p| !tracked.contains(p));
+    Ok(WorkingChanges {
+        tracked: tracked.into_iter().collect(),
+        untracked: untracked.into_iter().collect(),
+    })
+}
+
 /// `origin/feature/x` → remote `origin`, branch `feature/x` (il remote più lungo che
 /// fa da prefisso, perché anche i nomi dei remote possono contenere `/`).
 fn split_remote(short: &str, remotes: &[String]) -> Option<RemoteBranch> {

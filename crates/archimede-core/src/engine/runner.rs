@@ -726,6 +726,7 @@ async fn run_step(inner: Arc<Inner>, job: Arc<ActiveJob>, step_id: String) -> St
         let result = match &step.action {
             StepAction::GitFetch
             | StepAction::GitPull { .. }
+            | StepAction::GitCommit { .. }
             | StepAction::GitPush { .. }
             | StepAction::GitSwitch { .. }
             | StepAction::GitRestoreStash { .. } => git_ops::execute(&ctx, &step.action).await,

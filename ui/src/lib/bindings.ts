@@ -112,6 +112,12 @@ export const commands = {
 	/** Accetta il fix di una sessione: il repository resta sul branch di fix. */
 	acceptAiFix: (sessionId: string, options?: InvokeOptions) => typedError<AiSession_Serialize, CommandError>(__TAURI_INVOKE("accept_ai_fix", { sessionId }, options)),
 	/**
+	 * Messaggio di commit proposto dall'AI per le modifiche di un servizio (dialog del push
+	 * con commit). Usa il modello scelto per i commit o il più leggero disponibile; non tocca
+	 * il repository.
+	 */
+	aiCommitMessage: (serviceId: string, options: CommitMessageOptions_Deserialize, _options?: InvokeOptions) => typedError<CommitMessageDraft_Serialize, CommandError>(__TAURI_INVOKE("ai_commit_message", { serviceId, options }, _options)),
+	/**
 	 * Stato dell'autenticazione GitHub. Con `refresh` rilegge il token (`gh auth token`, poi
 	 * keyring) e lo verifica.
 	 */
@@ -662,6 +668,87 @@ export type CommandError = {
 	code: string,
 	/**  Messaggio leggibile. */
 	message: string,
+};
+
+/**  Messaggio proposto. */
+export type CommitMessageDraft = CommitMessageDraft_Serialize | CommitMessageDraft_Deserialize;
+
+/**  Messaggio proposto. */
+export type CommitMessageDraft_Deserialize = {
+	/**  Messaggio completo (oggetto, riga vuota, corpo). */
+	message: string,
+	/**  Modello usato (assente: quello predefinito della CLI). */
+	model?: string | null,
+	/**  Token usati. */
+	usage?: AiUsage | null,
+	/**  Il diff mandato all'AI era tagliato (modifiche molto grandi). */
+	truncated: boolean,
+};
+
+/**  Messaggio proposto. */
+export type CommitMessageDraft_Serialize = {
+	/**  Messaggio completo (oggetto, riga vuota, corpo). */
+	message: string,
+	/**  Modello usato (assente: quello predefinito della CLI). */
+	model: string | null,
+	/**  Token usati. */
+	usage: AiUsage | null,
+	/**  Il diff mandato all'AI era tagliato (modifiche molto grandi). */
+	truncated: boolean,
+};
+
+/**  Opzioni della generazione. */
+export type CommitMessageOptions = CommitMessageOptions_Serialize | CommitMessageOptions_Deserialize;
+
+/**  Opzioni della generazione. */
+export type CommitMessageOptions_Deserialize = {
+	/**  Modello scelto per i commit; assente: il più leggero disponibile. */
+	model?: string | null,
+	/**  Il commit comprenderà i file non tracciati. */
+	includeUntracked?: boolean,
+	/**  Tempo massimo in secondi (assente: 120). */
+	timeoutSecs?: number | null,
+};
+
+/**  Opzioni della generazione. */
+export type CommitMessageOptions_Serialize = {
+	/**  Modello scelto per i commit; assente: il più leggero disponibile. */
+	model: string | null,
+	/**  Il commit comprenderà i file non tracciati. */
+	includeUntracked: boolean,
+	/**  Tempo massimo in secondi (assente: 120). */
+	timeoutSecs: number | null,
+};
+
+/**  Commit delle modifiche prima del push (§7.2.1). */
+export type CommitOptions = CommitOptions_Serialize | CommitOptions_Deserialize;
+
+/**  Commit delle modifiche prima del push (§7.2.1). */
+export type CommitOptions_Deserialize = {
+	/**
+	 *  Messaggio per ogni servizio con modifiche (un servizio con modifiche e senza
+	 *  messaggio è bloccato dal preflight: `GIT_COMMIT_MESSAGE_MISSING`).
+	 */
+	messages?: ServiceCommitMessage[],
+	/**
+	 *  Comprende i file non tracciati (`git add -A`); altrimenti solo le modifiche ai
+	 *  file già tracciati (`git add -u`).
+	 */
+	includeUntracked?: boolean,
+};
+
+/**  Commit delle modifiche prima del push (§7.2.1). */
+export type CommitOptions_Serialize = {
+	/**
+	 *  Messaggio per ogni servizio con modifiche (un servizio con modifiche e senza
+	 *  messaggio è bloccato dal preflight: `GIT_COMMIT_MESSAGE_MISSING`).
+	 */
+	messages: ServiceCommitMessage[],
+	/**
+	 *  Comprende i file non tracciati (`git add -A`); altrimenti solo le modifiche ai
+	 *  file già tracciati (`git add -u`).
+	 */
+	includeUntracked: boolean,
 };
 
 /**  Confidenza della diagnosi. */
@@ -1606,6 +1693,8 @@ policy?: ExecutionPolicy | null } |
 nodeId: string; 
 /**  Senza upstream: push sul remote predefinito impostandolo come upstream. */
 setUpstream: boolean; 
+/**  Commit delle modifiche prima del push (assente: solo i commit esistenti). */
+commit?: CommitOptions_Deserialize | null; 
 /**  Politica (default: continua sugli errori). */
 policy?: ExecutionPolicy | null } | 
 /**  Cambio branch. */
@@ -1706,6 +1795,8 @@ policy: ExecutionPolicy | null } |
 nodeId: string; 
 /**  Senza upstream: push sul remote predefinito impostandolo come upstream. */
 setUpstream: boolean; 
+/**  Commit delle modifiche prima del push (assente: solo i commit esistenti). */
+commit: CommitOptions_Serialize | null; 
 /**  Politica (default: continua sugli errori). */
 policy: ExecutionPolicy | null } | 
 /**  Cambio branch. */
@@ -2030,7 +2121,10 @@ export type OperationKind =
 "fetch" | 
 /**  `git pull --ff-only`. */
 "pull" | 
-/**  `git push` dei commit locali sul branch remoto (mai forzato). */
+/**
+ *  `git push` dei commit locali sul branch remoto (mai forzato), con commit
+ *  facoltativo delle modifiche.
+ */
 "git_push" | 
 /**  Cambio branch. */
 "switch_branch" | 
@@ -2288,6 +2382,16 @@ export type OverridesView_Serialize = {
 	services: ServiceOverrideView_Serialize[],
 	/**  Esclusioni. */
 	exclusions: ExclusionView_Serialize[],
+};
+
+/**  Commit previsto per un servizio (push con commit). */
+export type PlannedCommit = {
+	/**  File che entreranno nel commit (i primi 50). */
+	files: string[],
+	/**  Numero totale di file. */
+	total: number,
+	/**  File non tracciati rimasti fuori (senza «includi i non tracciati»). */
+	untrackedExcluded: number,
 };
 
 /**  Un'immagine Docker nel piano (anteprima del dialog). */
@@ -2681,6 +2785,14 @@ export type ServiceBranches_Serialize = {
 	error: string | null,
 };
 
+/**  Messaggio del commit di un servizio (push con commit). */
+export type ServiceCommitMessage = {
+	/**  Servizio. */
+	serviceId: string,
+	/**  Messaggio (oggetto, riga vuota, corpo). */
+	message: string,
+};
+
 /**  Nuovo stato di un servizio. */
 export type ServiceHealthUpdate = ServiceHealthUpdate_Serialize | ServiceHealthUpdate_Deserialize;
 
@@ -2807,6 +2919,8 @@ export type ServicePlan_Deserialize = {
 	checks: PreflightCheck[],
 	/**  Immagini Docker (solo per build e push). */
 	images?: PlannedImage[],
+	/**  Commit da creare prima del push (anche se manca ancora il messaggio). */
+	commit?: PlannedCommit | null,
 	/**  Esito previsto. */
 	outcome: PlannedOutcome_Deserialize,
 };
@@ -2825,6 +2939,8 @@ export type ServicePlan_Serialize = {
 	checks: PreflightCheck[],
 	/**  Immagini Docker (solo per build e push). */
 	images: PlannedImage[],
+	/**  Commit da creare prima del push (anche se manca ancora il messaggio). */
+	commit: PlannedCommit | null,
 	/**  Esito previsto. */
 	outcome: PlannedOutcome_Serialize,
 };

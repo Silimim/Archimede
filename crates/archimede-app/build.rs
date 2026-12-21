@@ -37,6 +37,7 @@ fn main() {
         "get_ai_session",
         "get_ai_diff",
         "accept_ai_fix",
+        "ai_commit_message",
         "github_auth_status",
         "set_github_token",
         "github_watch",

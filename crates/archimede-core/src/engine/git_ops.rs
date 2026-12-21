@@ -5,6 +5,9 @@
 //!   modifica), con stash automatico facoltativo: le modifiche vengono messe da parte prima
 //!   del pull e ripristinate subito dopo, anche se il pull fallisce; se il ripristino va in
 //!   conflitto lo stash resta conservato (`GIT_STASH_CONFLICT`, ripristinabile dal report);
+//! - commit (prima del push, se richiesto): `git add -A` (o `-u` senza i file non
+//!   tracciati) e `git commit -m <messaggio>`, con gli hook del repository attivi (rifiuto
+//!   di un hook → `GIT_COMMIT_FAILED`, identità mancante → `GIT_IDENTITY_MISSING`);
 //! - push: `git push -- <remote> HEAD:refs/heads/<branch>`, mai forzato (rifiuto →
 //!   `GIT_PUSH_REJECTED` o `GIT_PUSH_DECLINED`, nessuna modifica);
 //! - cambio branch: branch di partenza registrato **prima** di toccare qualcosa, stash
@@ -36,6 +39,10 @@ pub(crate) async fn execute(
             Ok(None)
         }
         StepAction::GitPull { stash } => pull(ctx, stash.as_deref()).await,
+        StepAction::GitCommit {
+            message,
+            include_untracked,
+        } => commit(ctx, message, *include_untracked).await,
         StepAction::GitPush {
             remote,
             branch,
@@ -175,6 +182,55 @@ async fn stash_changes<'a>(
             ctx.record(|d| d.stash = None);
             Err(err)
         }
+    }
+}
+
+async fn commit(
+    ctx: &StepContext,
+    message: &str,
+    include_untracked: bool,
+) -> Result<Option<String>, OpError> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err(OpError::new(codes::GIT_COMMIT_MESSAGE_MISSING));
+    }
+    ensure_unlocked(ctx).await?;
+    let add: &[&str] = if include_untracked {
+        &["add", "-A"]
+    } else {
+        &["add", "-u"]
+    };
+    git_ok(ctx, GitOp::Commit, add).await?;
+    // Programma + argomenti: il messaggio è il valore di `-m`, mai interpretato.
+    let out = ctx.git(&["commit", "-m", message], false).await?;
+    if out.success() {
+        return Ok(Some(commit_note(&out.tail, message)));
+    }
+    // Senza modifiche git esce con 1 e «nothing to commit»: non è un errore.
+    if out
+        .tail
+        .iter()
+        .any(|l| l.contains("nothing to commit") || l.contains("no changes added to commit"))
+    {
+        ctx.log
+            .system("Niente da committare: il push pubblica i commit già presenti");
+        return Ok(Some("niente da committare".to_owned()));
+    }
+    let mut err = classify(GitOp::Commit, out.exit_code(), &out.tail);
+    err.command = Some(out.command.clone());
+    Err(err)
+}
+
+/// `[main 1a2b3c4] oggetto` → `commit 1a2b3c4 «oggetto»`.
+fn commit_note(lines: &[String], message: &str) -> String {
+    let subject = message.lines().next().unwrap_or_default();
+    let hash = lines.iter().find_map(|l| {
+        let inner = l.trim().strip_prefix('[')?.split_once(']')?.0;
+        inner.split_whitespace().last().map(ToOwned::to_owned)
+    });
+    match hash {
+        Some(hash) => format!("commit {hash} «{subject}»"),
+        None => format!("commit «{subject}»"),
     }
 }
 

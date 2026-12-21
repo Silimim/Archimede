@@ -8,7 +8,8 @@
 //!
 //! - [`stream`]: parser dello stream NDJSON (`--output-format stream-json`) in eventi
 //!   tipizzati, verificato su output reali di `agy`;
-//! - [`prompt`]: template del prompt (§9.3) e schema dell'output strutturato.
+//! - [`prompt`]: template del prompt (§9.3), del messaggio di commit e schemi dell'output
+//!   strutturato.
 
 pub mod antigravity;
 pub mod prompt;
@@ -40,6 +41,18 @@ pub enum AiMode {
     Analyze,
     /// Modifica dei file su un branch dedicato.
     Fix,
+}
+
+/// Output strutturato richiesto alla CLI (`--json-schema`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AiOutput {
+    /// Solo testo.
+    #[default]
+    Text,
+    /// Diagnosi (`rootCause`, `files`, `proposedFix`, `confidence`).
+    Diagnosis,
+    /// Messaggio di commit (`subject`, `body`).
+    CommitMessage,
 }
 
 /// Opzioni scelte dall'utente nelle impostazioni (salvate con il job: "riprova" le
@@ -80,8 +93,8 @@ pub struct AiRequest {
     pub timeout: Duration,
     /// Conversazione da proseguire (iterazione di un fix).
     pub conversation: Option<String>,
-    /// Chiede l'output strutturato (`rootCause`, `files`, `proposedFix`, `confidence`).
-    pub structured: bool,
+    /// Output strutturato richiesto.
+    pub output: AiOutput,
     /// Auto-approvazione dei tool (opzione avanzata).
     pub skip_permissions: bool,
     /// File in cui salvare lo stream grezzo del provider (diagnosi di casi inattesi).
@@ -118,6 +131,30 @@ pub struct AiDiagnosis {
     pub confidence: Confidence,
 }
 
+/// Messaggio di commit proposto dall'AI.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitMessage {
+    /// Oggetto (una riga).
+    pub subject: String,
+    /// Corpo (può essere vuoto).
+    #[serde(default)]
+    pub body: String,
+}
+
+impl CommitMessage {
+    /// Messaggio completo per `git commit -m`: oggetto, riga vuota, corpo.
+    pub fn text(&self) -> String {
+        let subject = self.subject.trim();
+        let body = self.body.trim();
+        if body.is_empty() {
+            subject.to_owned()
+        } else {
+            format!("{subject}\n\n{body}")
+        }
+    }
+}
+
 /// Token usati.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -142,6 +179,9 @@ pub struct AiOutcome {
     pub response: String,
     /// Risultato strutturato, se richiesto e valido.
     pub diagnosis: Option<AiDiagnosis>,
+    /// Messaggio di commit, se richiesto e valido.
+    #[serde(default)]
+    pub commit_message: Option<CommitMessage>,
     /// Token usati.
     pub usage: Option<AiUsage>,
     /// Durata dichiarata dalla CLI, in secondi.
@@ -160,6 +200,38 @@ pub struct AiModel {
     pub name: String,
     /// È un modello Claude.
     pub claude: bool,
+}
+
+/// Il modello a minor consumo tra quelli disponibili, per i compiti brevi come il
+/// messaggio di commit: un Claude Haiku se il piano lo offre, poi i modelli «leggeri»
+/// (flash, lite, mini, nano), poi la variante a ragionamento basso (`-low`). A parità
+/// vince il primo elencato dalla CLI. `None`: nessun candidato, si usa il predefinito.
+pub fn light_model(models: &[AiModel]) -> Option<&AiModel> {
+    let rank = |m: &AiModel| {
+        // Parole intere: «gemini» contiene «mini» ma non è un modello mini.
+        let text = format!("{} {}", m.id, m.name).to_ascii_lowercase();
+        let words: Vec<&str> = text
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let has = |k: &str| words.contains(&k);
+        if has("haiku") {
+            Some(0)
+        } else if has("lite") || has("nano") || has("mini") {
+            Some(1)
+        } else if has("flash") {
+            Some(2)
+        } else if has("low") {
+            Some(3)
+        } else {
+            None
+        }
+    };
+    models
+        .iter()
+        .filter_map(|m| rank(m).map(|r| (r, m)))
+        .min_by_key(|(r, _)| *r)
+        .map(|(_, m)| m)
 }
 
 /// Stato del provider (§8.2: installato? autenticato? versione?).
@@ -229,4 +301,64 @@ pub trait AiProvider: Send + Sync {
     ///
     /// Errore classificato (`AI_*`, `CANCELLED`, `PROCESS_*`).
     fn fix(&self, req: AiRequest, run: AiRun) -> BoxFuture<'_, Result<AiOutcome, OpError>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn models(ids: &[&str]) -> Vec<AiModel> {
+        ids.iter()
+            .map(|id| AiModel {
+                id: (*id).to_owned(),
+                name: (*id).to_owned(),
+                claude: id.contains("claude"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_lightest_model_is_preferred() {
+        let pick = |ids: &[&str]| light_model(&models(ids)).map(|m| m.id.clone());
+        // I modelli reali del piano usato per la verifica (§9.1): la prima variante -low.
+        assert_eq!(
+            pick(&[
+                "gemini-helium-high",
+                "gemini-helium-low",
+                "gemini-4-hydrogen-high",
+                "gemini-4-hydrogen-low",
+            ])
+            .as_deref(),
+            Some("gemini-helium-low")
+        );
+        assert_eq!(
+            pick(&[
+                "gemini-4-hydrogen-low",
+                "claude-opus-5-5",
+                "claude-haiku-5-5"
+            ])
+            .as_deref(),
+            Some("claude-haiku-5-5")
+        );
+        assert_eq!(
+            pick(&["gemini-pro", "gemini-flash", "gemini-flash-lite"]).as_deref(),
+            Some("gemini-flash-lite")
+        );
+        // «gemini» non è «mini»: nessun candidato, decide la CLI.
+        assert_eq!(pick(&["gemini-4-hydrogen-high", "claude-opus-5-5"]), None);
+    }
+
+    #[test]
+    fn commit_message_text_joins_subject_and_body() {
+        let m = CommitMessage {
+            subject: " Aggiorna il README ".into(),
+            body: "\nPerché sì.\n".into(),
+        };
+        assert_eq!(m.text(), "Aggiorna il README\n\nPerché sì.");
+        let m = CommitMessage {
+            subject: "Solo oggetto".into(),
+            body: "  ".into(),
+        };
+        assert_eq!(m.text(), "Solo oggetto");
+    }
 }

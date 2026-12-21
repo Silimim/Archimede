@@ -70,6 +70,14 @@ pub enum StepAction {
         #[serde(default)]
         stash: Option<String>,
     },
+    /// `git add -A` (o `-u`) e `git commit -m <messaggio>` prima del push. Gli hook del
+    /// repository restano attivi.
+    GitCommit {
+        /// Messaggio.
+        message: String,
+        /// Comprende i file non tracciati.
+        include_untracked: bool,
+    },
     /// `git push -- <remote> HEAD:refs/heads/<branch>` (mai forzato).
     GitPush {
         /// Remote.
@@ -169,6 +177,7 @@ impl StepAction {
         match self {
             Self::GitFetch => "git_fetch",
             Self::GitPull { .. } => "git_pull",
+            Self::GitCommit { .. } => "git_commit",
             Self::GitPush { .. } => "git_push",
             Self::GitSwitch { .. } => "git_branch",
             Self::GitRestoreStash { .. } => "git_stash",
@@ -191,6 +200,7 @@ impl StepAction {
         match self {
             Self::GitFetch => &["git_fetch"],
             Self::GitPull { .. } => &["git_fetch", "git_pull"],
+            Self::GitCommit { .. } => &["git_commit"],
             Self::GitPush { .. } => &["git_push"],
             Self::GitSwitch { .. } => &["git_branch"],
             Self::GitRestoreStash { .. } => &["git_stash"],

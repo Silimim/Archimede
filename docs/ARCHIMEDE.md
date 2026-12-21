@@ -279,7 +279,7 @@ L'azione si applica a **tutti i servizi discendenti** del nodo cliccato.
 |--------|:-----:|:-------:|:-------:|
 | Cambia branch… | ✓ | ✓ | ✓ |
 | Fetch / Pull (fast-forward only) | ✓ | ✓ | ✓ |
-| Git push dei commit (mai forzato) | ✓ | ✓ | ✓ |
+| Commit e push (mai forzato; messaggio scritto o generato dall'AI) | ✓ | ✓ | ✓ |
 | Docker build | ✓ | ✓ | ✓ |
 | Docker push | ✓ | ✓ | ✓ |
 | Docker build & push | ✓ | ✓ | ✓ |
@@ -362,11 +362,11 @@ ha bisogno):
 | *Procedi comunque* | Il pull parte con le modifiche presenti: se dovesse sovrascrivere un file modificato git si ferma senza toccare nulla (`GIT_DIRTY_WORKTREE`) |
 | *Salta il servizio* | Il servizio viene saltato |
 
-### 7.2.1 Git push
+### 7.2.1 Commit e push
 
 Push dei commit locali del branch corrente di ogni servizio sul suo upstream:
-`git push -- <remote> HEAD:refs/heads/<branch>`, **mai `--force`**. Le modifiche non
-committate non vengono pubblicate (avviso nel preflight).
+`git push -- <remote> HEAD:refs/heads/<branch>`, **mai `--force`**. Senza commit le
+modifiche non committate non vengono pubblicate (avviso nel preflight).
 
 - **Preflight**, con i soli dati locali (aggiornati all'ultimo fetch): nessun commit da
   pubblicare → niente da fare; il remote ha commit che non hai → `GIT_PUSH_REJECTED` prima di
@@ -376,6 +376,33 @@ committate non vengono pubblicate (avviso nel preflight).
 - **Errori**: rifiuto perché il remote è avanti → `GIT_PUSH_REJECTED` (fai prima il pull);
   rifiuto del server (branch protetto, hook) → `GIT_PUSH_DECLINED`; autenticazione e rete come
   per il fetch (`GIT_NETWORK` ritentabile). In ogni caso il remote non cambia.
+
+**Commit prima del push** (facoltativo, attivo di default su un solo servizio): per ogni
+servizio con modifiche il dialog chiede un messaggio, scritto a mano o **generato dall'AI**.
+Il job ha due step per servizio, `Commit` e `Push`, e il push parte solo se il commit è
+riuscito.
+
+- **Commit**: `git add -A` (con «includi i file non tracciati», il default) o `git add -u`,
+  poi `git commit -m <messaggio>`; gli hook del repository restano attivi. Il preflight legge
+  le modifiche con gix (file tracciati e non tracciati, senza processi) e mostra i file che
+  entreranno nel commit; un servizio con modifiche e senza messaggio è bloccato
+  (`GIT_COMMIT_MESSAGE_MISSING`). Con il commit, il remote avanti blocca già nel preflight
+  (`GIT_PUSH_REJECTED`): niente commit locale che poi non si potrebbe pubblicare.
+- **Errori**: hook che rifiuta (pre-commit, commit-msg) → `GIT_COMMIT_FAILED`, identità git
+  mancante → `GIT_IDENTITY_MISSING`; in entrambi i casi nessun commit, push saltato e
+  modifiche intatte. «Riprova» ripianifica: se il commit era riuscito resta solo il push.
+- **Messaggio generato dall'AI** (non è un job: una richiesta breve e in sola lettura dal
+  dialog). Il core prende il diff rispetto a HEAD con due righe di contesto, l'elenco dei
+  file nuovi con l'inizio del contenuto e gli oggetti degli ultimi commit (lingua e
+  convenzioni del repository); il contenuto di `.env`, chiavi e certificati non viene mai
+  mandato, il resto passa dalla redazione dei segreti (§8.5) ed è tagliato a 14 000
+  caratteri. Tutto è **nel prompt**: una sola risposta, `--mode plan`, *deny* su
+  `read_file(*)`, `write_file(*)`, `command(*)`, rete e MCP, output `--json-schema`
+  `{ subject, body }`. Il **modello** è quello scelto nelle impostazioni («Modello per i
+  messaggi di commit») o, in automatico, il più leggero tra quelli di `agy models`: un Claude
+  Haiku se il piano lo offre, poi i modelli lite/nano/mini, poi flash, poi la variante `low`
+  (sul piano della verifica: `gemini-helium-low`). Prova reale (`tests/ai_real.rs`): ~19 s e
+  ~13k token, quasi tutti del prompt di sistema di agy.
 
 ### 7.3 Docker build
 
@@ -455,7 +482,7 @@ Ogni errore ha **codice stabile**, **categoria**, **ritentabile sì/no**, **mess
 | Categoria | Esempi di codice | Ritentabile |
 |-----------|------------------|:-----------:|
 | `ENV` — ambiente | `ENV_GIT_MISSING`, `ENV_DISK_LOW`, `ENV_PATH_TOO_LONG` | no |
-| `GIT` | `GIT_DIRTY_WORKTREE`, `GIT_BRANCH_NOT_FOUND`, `GIT_AUTH_FAILED`, `GIT_NOT_FAST_FORWARD`, `GIT_CHECKOUT_CONFLICT`, `GIT_BRANCH_IN_WORKTREE`, `GIT_STASH_CONFLICT`, `GIT_PUSH_REJECTED`, `GIT_PUSH_DECLINED`, `GIT_NETWORK` | solo `GIT_NETWORK` |
+| `GIT` | `GIT_DIRTY_WORKTREE`, `GIT_BRANCH_NOT_FOUND`, `GIT_AUTH_FAILED`, `GIT_NOT_FAST_FORWARD`, `GIT_CHECKOUT_CONFLICT`, `GIT_BRANCH_IN_WORKTREE`, `GIT_STASH_CONFLICT`, `GIT_PUSH_REJECTED`, `GIT_PUSH_DECLINED`, `GIT_COMMIT_MESSAGE_MISSING`, `GIT_IDENTITY_MISSING`, `GIT_COMMIT_FAILED`, `GIT_NETWORK` | solo `GIT_NETWORK` |
 | `DOCKER_BUILD` | `DOCKER_BUILD_STEP_FAILED`, `DOCKER_BUILD_BASE_IMAGE_PULL`, `DOCKER_BUILD_OOM` | solo pull base image |
 | `DOCKER_PUSH` | `DOCKER_PUSH_DENIED`, `DOCKER_PUSH_NETWORK`, `DOCKER_REGISTRY_RATE_LIMIT`, `DOCKER_REGISTRY_5XX` | rete, rate limit, 5xx |
 | `GITHUB` | `GH_AUTH`, `GH_RATE_LIMIT`, `GH_NOT_FOUND` | rate limit |

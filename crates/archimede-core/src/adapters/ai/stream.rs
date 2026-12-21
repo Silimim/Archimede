@@ -19,7 +19,7 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{AiDiagnosis, AiUsage};
+use super::{AiDiagnosis, AiUsage, CommitMessage};
 use crate::logs::Stream;
 
 /// Parametri dei tool che indicano su cosa lavorano, in ordine di preferenza.
@@ -163,6 +163,38 @@ impl RawResult {
             .and_then(|v| serde_json::from_value::<AiDiagnosis>(v).ok())
             .or_else(|| parse_diagnosis(&self.response))
     }
+
+    /// Messaggio di commit: `structured_output`, poi un oggetto JSON nella risposta,
+    /// infine la risposta come testo (prima riga oggetto, il resto corpo).
+    pub fn commit_message(&self) -> Option<CommitMessage> {
+        self.structured_output
+            .clone()
+            .and_then(|v| serde_json::from_value::<CommitMessage>(v).ok())
+            .or_else(|| parse_commit_message(&self.response))
+            .filter(|m| !m.subject.trim().is_empty())
+    }
+}
+
+/// Un messaggio di commit dentro un testo: oggetto JSON (anche in un blocco di codice)
+/// oppure testo semplice.
+pub fn parse_commit_message(text: &str) -> Option<CommitMessage> {
+    if let (Some(start), Some(end)) = (text.find('{'), text.rfind('}'))
+        && end > start
+        && let Ok(message) = serde_json::from_str::<CommitMessage>(&text[start..=end])
+    {
+        return Some(message);
+    }
+    let cleaned: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("```"))
+        .collect();
+    let mut lines = cleaned
+        .iter()
+        .map(|l| l.trim_end())
+        .skip_while(|l| l.trim().is_empty());
+    let subject = lines.next()?.trim().trim_matches('`').to_owned();
+    let body = lines.collect::<Vec<_>>().join("\n").trim().to_owned();
+    Some(CommitMessage { subject, body })
 }
 
 fn clamp(v: u64) -> u32 {
@@ -511,6 +543,26 @@ impl StreamCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commit_messages_are_parsed_from_json_or_text() {
+        let m = parse_commit_message(
+            "```json\n{\"subject\": \"Aggiunge il login\", \"body\": \"\"}\n```",
+        )
+        .unwrap();
+        assert_eq!(m.subject, "Aggiunge il login");
+        assert_eq!(m.body, "");
+        let m =
+            parse_commit_message("\n`Corregge il parser`\n\nGestisce le righe vuote.\n").unwrap();
+        assert_eq!(m.subject, "Corregge il parser");
+        assert_eq!(m.body, "Gestisce le righe vuote.");
+        assert!(parse_commit_message("   \n").is_none());
+        let raw: RawResult = serde_json::from_str(
+            r#"{"status":"SUCCESS","response":"x","structured_output":{"subject":"Oggetto","body":"Corpo"}}"#,
+        )
+        .unwrap();
+        assert_eq!(raw.commit_message().unwrap().body, "Corpo");
+    }
 
     const PLAN: &str = include_str!("../../../tests/fixtures/ai/analisi-plan.ndjson");
     const BAD_MODEL: &str = include_str!("../../../tests/fixtures/ai/modello-inesistente.ndjson");

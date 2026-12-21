@@ -42,6 +42,7 @@ fn fixtures() -> Vec<Fixture> {
                     "stash" => GitOp::Stash,
                     "stash_pop" => GitOp::StashPop,
                     "push" => GitOp::Push,
+                    "commit" => GitOp::Commit,
                     _ => GitOp::Other,
                 };
             } else if let Some(v) = line.strip_prefix("# exit: ") {

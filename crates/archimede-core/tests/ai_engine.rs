@@ -673,3 +673,77 @@ async fn unknown_model_and_health_with_models() {
     let (args, _) = fx.agy_runs().pop().unwrap();
     assert_eq!(value_of(&args, "--model"), Some("modello-inesistente"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commit_message_uses_the_lightest_model_and_reads_nothing() {
+    use archimede_core::engine::commit_message::CommitMessageOptions;
+
+    let fx = Fixture::new(1, 600);
+    write(&fx.repo(1).join("README.md"), "descrizione nuova\n");
+    write(&fx.repo(1).join("nuovo.txt"), "contenuto del file nuovo\n");
+    write(&fx.repo(1).join(".env"), "API_KEY=segretissima\n");
+    let before = git(&fx.repo(1), &["status", "--porcelain"]);
+
+    let draft = fx
+        .engine
+        .ai_commit_message(
+            "svc1",
+            CommitMessageOptions {
+                include_untracked: true,
+                ..CommitMessageOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        draft.message,
+        "Aggiorna il README\n\nDescrive meglio il servizio."
+    );
+    assert!(!draft.truncated);
+    assert_eq!(draft.usage.map(|u| u.total_tokens), Some(1500));
+    // Il repository non cambia.
+    assert_eq!(git(&fx.repo(1), &["status", "--porcelain"]), before);
+
+    let runs = fx.agy_runs();
+    assert_eq!(runs.len(), 1);
+    let (args, _) = &runs[0];
+    // Il modello più leggero tra quelli dell'agy finto (nessun Haiku: la variante -low).
+    assert_eq!(value_of(args, "--model"), Some("gemini-4-hydrogen-low"));
+    assert_eq!(value_of(args, "--mode"), Some("plan"));
+    assert!(value_of(args, "--json-schema").unwrap().contains("subject"));
+    assert!(!args.iter().any(|a| a == "--add-dir"));
+    let settings = value_of(args, "--settings").unwrap();
+    for rule in ["read_file(*)", "write_file(*)", "command(*)"] {
+        assert!(settings.contains(rule), "{settings}");
+    }
+    // Il diff è nel prompt; il contenuto dei file con segreti no.
+    let prompt = value_of(args, "-p").unwrap();
+    assert!(prompt.contains("descrizione nuova"), "{prompt}");
+    assert!(prompt.contains("contenuto del file nuovo"), "{prompt}");
+    assert!(prompt.contains(".env"), "{prompt}");
+    assert!(!prompt.contains("segretissima"), "{prompt}");
+
+    // Un modello scelto nelle impostazioni vince; senza modifiche non si chiama l'AI.
+    fx.engine
+        .ai_commit_message(
+            "svc1",
+            CommitMessageOptions {
+                model: Some("gemini-4-hydrogen-high".into()),
+                ..CommitMessageOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+    let runs = fx.agy_runs();
+    assert_eq!(
+        value_of(&runs[1].0, "--model"),
+        Some("gemini-4-hydrogen-high")
+    );
+    let err = fx
+        .engine
+        .ai_commit_message("sano", CommitMessageOptions::default())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "AI_NOTHING_TO_COMMIT");
+    assert_eq!(fx.agy_runs().len(), 2);
+}

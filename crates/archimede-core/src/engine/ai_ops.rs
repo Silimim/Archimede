@@ -29,7 +29,7 @@ use super::model::{DirtyPolicy, JobStatus, Operation, StepStatus};
 use super::runner::{EngineEvent, Inner, LogSink, StepContext, lock};
 use super::steps::{JobRecord, StepAction};
 use crate::adapters::ai::prompt::{PromptInput, PromptReport, build_prompt};
-use crate::adapters::ai::{AiMode, AiOutcome, AiRequest, AiRun, Confidence};
+use crate::adapters::ai::{AiMode, AiOutcome, AiOutput, AiRequest, AiRun, Confidence};
 use crate::errors::git::{GitOp, classify, validate_branch_name};
 use crate::errors::{OpError, codes};
 use crate::process::{self, NullSink, ProcessOutput};
@@ -499,7 +499,7 @@ async fn analyze(
         model: spec.options.model.clone(),
         timeout: ai_timeout(ctx, spec),
         conversation: None,
-        structured: true,
+        output: AiOutput::Diagnosis,
         skip_permissions: spec.options.skip_permissions,
     };
     ctx.log.system(&format!(
@@ -772,7 +772,7 @@ async fn fix(ctx: &StepContext, job_id: &str, spec: &AiJobSpec) -> Result<Option
         model: spec.options.model.clone(),
         timeout: ai_timeout(ctx, spec),
         conversation: spec.conversation.clone(),
-        structured: true,
+        output: AiOutput::Diagnosis,
         skip_permissions: spec.options.skip_permissions,
     };
     if spec.options.skip_permissions {

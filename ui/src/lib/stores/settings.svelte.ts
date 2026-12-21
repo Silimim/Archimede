@@ -28,6 +28,11 @@ export interface SettingsData {
   aiModel: string;
   /** Tempo massimo di una sessione AI, in secondi. */
   aiTimeoutSecs: number;
+  /**
+   * Modello per i messaggi di commit generati; vuoto: il più leggero tra quelli offerti
+   * da agy (un Claude Haiku se c'è).
+   */
+  aiCommitModel: string;
   /** Analisi automatica di ogni errore (D6), spenta di default. */
   aiAutoAnalyze: boolean;
   /** Opzione avanzata: agy approva da solo le richieste di permesso dei tool. */
@@ -45,6 +50,7 @@ export const DEFAULT_SETTINGS: Readonly<SettingsData> = {
   onboardingDone: false,
   aiModel: '',
   aiTimeoutSecs: AI_TIMEOUT_DEFAULT,
+  aiCommitModel: '',
   aiAutoAnalyze: false,
   aiSkipPermissions: false,
 };
@@ -78,6 +84,10 @@ export function parseSettings(raw: string | null): SettingsData {
         : DEFAULT_SETTINGS.onboardingDone,
     aiModel: typeof data.aiModel === 'string' ? data.aiModel.trim() : DEFAULT_SETTINGS.aiModel,
     aiTimeoutSecs: clampTimeout(data.aiTimeoutSecs),
+    aiCommitModel:
+      typeof data.aiCommitModel === 'string'
+        ? data.aiCommitModel.trim()
+        : DEFAULT_SETTINGS.aiCommitModel,
     aiAutoAnalyze:
       typeof data.aiAutoAnalyze === 'boolean' ? data.aiAutoAnalyze : DEFAULT_SETTINGS.aiAutoAnalyze,
     aiSkipPermissions:
@@ -108,6 +118,7 @@ export class Settings {
   onboardingDone = $state(DEFAULT_SETTINGS.onboardingDone);
   aiModel = $state(DEFAULT_SETTINGS.aiModel);
   aiTimeoutSecs = $state(DEFAULT_SETTINGS.aiTimeoutSecs);
+  aiCommitModel = $state(DEFAULT_SETTINGS.aiCommitModel);
   aiAutoAnalyze = $state(DEFAULT_SETTINGS.aiAutoAnalyze);
   aiSkipPermissions = $state(DEFAULT_SETTINGS.aiSkipPermissions);
 
@@ -124,6 +135,7 @@ export class Settings {
     this.onboardingDone = data.onboardingDone;
     this.aiModel = data.aiModel;
     this.aiTimeoutSecs = data.aiTimeoutSecs;
+    this.aiCommitModel = data.aiCommitModel;
     this.aiAutoAnalyze = data.aiAutoAnalyze;
     this.aiSkipPermissions = data.aiSkipPermissions;
   }
@@ -159,6 +171,7 @@ export class Settings {
       onboardingDone: this.onboardingDone,
       aiModel: this.aiModel,
       aiTimeoutSecs: this.aiTimeoutSecs,
+      aiCommitModel: this.aiCommitModel,
       aiAutoAnalyze: this.aiAutoAnalyze,
       aiSkipPermissions: this.aiSkipPermissions,
     };

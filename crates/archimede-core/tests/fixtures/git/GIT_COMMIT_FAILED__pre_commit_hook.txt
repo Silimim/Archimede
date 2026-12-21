@@ -1,0 +1,5 @@
+# op: commit
+# exit: 1
+# git: git version 2.51.2.windows.1
+# stream: stdout+stderr
+lint: 2 errori in a.txt

@@ -1,15 +1,19 @@
 <script lang="ts">
   /**
-   * Dialog delle operazioni git (§7.1, §7.2, §8.2): cambio branch, fetch/pull e push;
-   * opzioni, anteprima con il preflight su tutti i servizi e conferma. Nessuna modifica prima della conferma; il core ripete il
-   * preflight all'avvio.
+   * Dialog delle operazioni git (§7.1, §7.2, §8.2): cambio branch, fetch/pull e push con
+   * commit facoltativo (messaggio scritto o generato dall'AI, §7.2.1); opzioni, anteprima
+   * con il preflight su tutti i servizi e conferma. Nessuna modifica prima della conferma;
+   * il core ripete il preflight all'avvio.
    */
+  import { isTauri } from '@tauri-apps/api/core';
   import type {
     DirtyPolicy,
     ExecutionPolicy,
     MissingBranchPolicy,
+    PlannedCommit,
     ServicePlan_Serialize,
   } from '../bindings';
+  import { COMMIT_SUBJECT_MAX, commitSubject } from '../ai';
   import { GIT_DIALOG } from '../actions/catalog';
   import { coreId, findNode, type NodeRef } from '../canvas/scene';
   import Button from '../glass/Button.svelte';
@@ -24,6 +28,7 @@
     type JobPlan,
     type JobRequest,
   } from '../jobs';
+  import { ai } from '../stores/ai.svelte';
   import { jobs } from '../stores/jobs.svelte';
   import { ui } from '../stores/ui.svelte';
   import { workspace } from '../stores/workspace.svelte';
@@ -44,6 +49,18 @@
   let policy = $state<ExecutionPolicy>('continue_on_error');
   let autoRollback = $state(false);
   let setUpstream = $state(false);
+  // Commit prima del push: messaggi per servizio (id del core), generazione con l'AI.
+  let commitEnabled = $state(false);
+  let includeUntracked = $state(true);
+  let messages = $state<Record<string, string>>({});
+  let generating = $state<Record<string, boolean>>({});
+  let generated = $state<Record<string, { model: string | null; truncated: boolean }>>({});
+  let generateErrors = $state<Record<string, string>>({});
+  /**
+   * Servizi con modifiche da committare, dall'ultimo piano: restano mentre il preflight
+   * si rifà (a ogni modifica del messaggio), così i campi non perdono il focus.
+   */
+  let commitTargets = $state<{ id: string; name: string; commit: PlannedCommit }[]>([]);
   let union = $state<BranchUnion | null>(null);
   let unionError = $state<string | null>(null);
   let plan = $state<JobPlan | null>(null);
@@ -68,6 +85,15 @@
     policy = req.action === 'switchBranch' ? 'all_or_nothing' : 'continue_on_error';
     autoRollback = false;
     setUpstream = false;
+    // Su un solo servizio il commit è la scelta più comune; su gruppi e progetti va
+    // attivato (ogni servizio con modifiche chiede il suo messaggio).
+    commitEnabled = req.action === 'gitPush' && singleService(ref);
+    includeUntracked = true;
+    messages = {};
+    generating = {};
+    generated = {};
+    generateErrors = {};
+    commitTargets = [];
     union = null;
     unionError = null;
     plan = null;
@@ -90,7 +116,15 @@
       return { kind: 'switchBranch', nodeId, branch: name, missing, dirty, autoRollback, policy };
     }
     if (request.action === 'gitPush') {
-      return { kind: 'push', nodeId, setUpstream, policy };
+      const commit = commitEnabled
+        ? {
+            messages: Object.entries(messages)
+              .filter(([, message]) => message.trim() !== '')
+              .map(([serviceId, message]) => ({ serviceId, message })),
+            includeUntracked,
+          }
+        : null;
+      return { kind: 'push', nodeId, setUpstream, commit, policy };
     }
     return operation === 'fetch'
       ? { kind: 'fetch', nodeId, policy }
@@ -104,12 +138,13 @@
     skip: 'gitDialog.dirtyHintSkip',
   } as const satisfies Record<DirtyPolicy, MessageKey>;
 
-  // Anteprima: preflight rifatto (con un piccolo ritardo) a ogni cambio di opzioni.
+  // Anteprima: preflight rifatto (con un piccolo ritardo) a ogni cambio di opzioni. Il
+  // piano precedente resta visibile, attenuato, finché arriva il nuovo.
   $effect(() => {
     const req = jobRequest;
-    plan = null;
     planError = null;
     if (!req) {
+      plan = null;
       planning = false;
       return;
     }
@@ -118,12 +153,50 @@
       void jobs.plan(req).then((r) => {
         if (jobRequest !== req) return;
         planning = false;
-        if (r.ok) plan = r.data;
-        else planError = `${r.error.code}: ${r.error.message}`;
+        if (r.ok) {
+          plan = r.data;
+          commitTargets = r.data.services.flatMap((s) =>
+            s.commit ? [{ id: s.service.id, name: s.service.name, commit: s.commit }] : [],
+          );
+        } else {
+          plan = null;
+          planError = `${r.error.code}: ${r.error.message}`;
+        }
       });
-    }, 200);
+    }, 250);
     return () => clearTimeout(timer);
   });
+
+  function singleService(node: NodeRef | null): boolean {
+    return (
+      node?.kind === 'service' || (node?.kind === 'project' && node.project.services.length === 1)
+    );
+  }
+
+  /** agy può rispondere (lo stesso controllo del core); in demo risponde un finto agy. */
+  const canGenerate = $derived(
+    !isTauri() || (ai.health?.installed === true && ai.health.authenticated !== false),
+  );
+
+  function setMessage(id: string, value: string): void {
+    messages = { ...messages, [id]: value };
+  }
+
+  async function generate(id: string): Promise<void> {
+    if (generating[id]) return;
+    const req = request;
+    generating = { ...generating, [id]: true };
+    generateErrors = Object.fromEntries(Object.entries(generateErrors).filter(([k]) => k !== id));
+    const r = await ai.commitMessage(id, includeUntracked);
+    if (request !== req) return;
+    generating = { ...generating, [id]: false };
+    if (r.ok) {
+      setMessage(id, r.data.message);
+      generated = { ...generated, [id]: { model: r.data.model, truncated: r.data.truncated } };
+    } else {
+      generateErrors = { ...generateErrors, [id]: `${r.error.code}: ${r.error.message}` };
+    }
+  }
 
   const availability = $derived(union?.branches.find((b) => b.name === branch.trim()) ?? null);
   const total = $derived(union?.services.length ?? 0);
@@ -264,6 +337,85 @@
       {:else if isPush}
         <p class="hint">{t('gitDialog.pushHint')}</p>
         <label class="check">
+          <input type="checkbox" bind:checked={commitEnabled} />
+          {t('gitDialog.commit')}
+        </label>
+        {#if commitEnabled}
+          <label class="check sub">
+            <input type="checkbox" bind:checked={includeUntracked} />
+            {t('gitDialog.includeUntracked')}
+          </label>
+          {#if plan && !planning && commitTargets.length === 0}
+            <p class="hint">{t('gitDialog.commitNothing')}</p>
+          {/if}
+          {#each commitTargets as target (target.id)}
+            {@const message = messages[target.id] ?? ''}
+            {@const subject = commitSubject(message)}
+            {@const info = generated[target.id]}
+            <div class="commit-target">
+              <div class="commit-head">
+                <label for="commit-{target.id}">
+                  {commitTargets.length > 1 || !singleService(ref)
+                    ? t('gitDialog.commitMessageFor', { service: target.name })
+                    : t('gitDialog.commitMessage')}
+                </label>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="sparkle"
+                  loading={generating[target.id] ?? false}
+                  disabled={!canGenerate}
+                  title={canGenerate ? undefined : t('gitDialog.aiUnavailable')}
+                  onclick={() => generate(target.id)}
+                >
+                  {generating[target.id]
+                    ? t('gitDialog.generating')
+                    : message.trim() === ''
+                      ? t('gitDialog.generate')
+                      : t('gitDialog.regenerate')}
+                </Button>
+              </div>
+              <textarea
+                id="commit-{target.id}"
+                value={message}
+                oninput={(e) => setMessage(target.id, e.currentTarget.value)}
+                rows="3"
+                spellcheck="true"
+                placeholder={t('gitDialog.commitPlaceholder')}></textarea>
+              <p class="hint files">
+                {t('gitDialog.commitFiles', { count: target.commit.total })}:
+                <span class="mono">{target.commit.files.slice(0, 6).join(', ')}</span>
+                {#if target.commit.total > 6}
+                  {t('gitDialog.commitMoreFiles', { count: target.commit.total - 6 })}
+                {/if}
+                {#if target.commit.untrackedExcluded > 0}
+                  · {t('gitDialog.commitExcluded', { count: target.commit.untrackedExcluded })}
+                {/if}
+              </p>
+              {#if subject.length > COMMIT_SUBJECT_MAX}
+                <p class="hint warn">
+                  {t('gitDialog.commitSubjectLong', {
+                    count: subject.length,
+                    max: COMMIT_SUBJECT_MAX,
+                  })}
+                </p>
+              {/if}
+              {#if generateErrors[target.id]}
+                <p class="error" role="alert">
+                  {t('gitDialog.generateFailed')} — {generateErrors[target.id]}
+                </p>
+              {:else if info}
+                <p class="hint">
+                  {t('gitDialog.generatedWith', { model: info.model ?? 'agy' })}
+                  {#if info.truncated}{t('gitDialog.generatedTruncated')}{/if}
+                </p>
+              {/if}
+            </div>
+          {/each}
+        {:else}
+          <p class="hint">{t('gitDialog.commitOff')}</p>
+        {/if}
+        <label class="check">
           <input type="checkbox" bind:checked={setUpstream} />
           {t('gitDialog.setUpstream')}
         </label>
@@ -319,18 +471,18 @@
         <h4>{t('gitDialog.preview')}</h4>
         {#if !jobRequest}
           <p class="hint">{t('gitDialog.chooseBranch')}</p>
-        {:else if planning}
+        {:else if planning && !plan}
           <p class="hint">{t('gitDialog.checking')}</p>
         {:else if planError}
           <p class="error" role="alert">{planError}</p>
         {:else if plan && counts}
-          <p class="summary">
+          <p class="summary" class:stale={planning}>
             {t('gitDialog.counts', counts)}
           </p>
           {#if plan.blocked}
             <p class="blocked" role="alert"><Icon name="error" size={14} /> {plan.blocked}</p>
           {/if}
-          <ul class="services">
+          <ul class="services" class:stale={planning}>
             {#each plan.services as s (s.service.id)}
               <li>
                 <StateBadge state={outcomeState(s)} compact />
@@ -411,6 +563,55 @@
     gap: 8px;
     color: var(--text);
     font-size: var(--text-md);
+  }
+
+  .check.sub {
+    padding-left: 26px;
+  }
+
+  .commit-target {
+    display: grid;
+    gap: 6px;
+  }
+
+  .commit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+  }
+
+  textarea {
+    min-height: 76px;
+    padding: 8px 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-control);
+    background: var(--field);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-md);
+    line-height: 1.45;
+    resize: vertical;
+  }
+
+  .files {
+    overflow-wrap: anywhere;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+
+  .warn {
+    color: color-mix(in oklch, var(--state-warn) var(--state-text-mix), var(--text));
+  }
+
+  .stale {
+    opacity: 0.55;
+    transition: opacity 120ms ease;
   }
 
   .chips {

@@ -40,6 +40,7 @@
     "allow-get-ai-session",
     "allow-get-ai-diff",
     "allow-accept-ai-fix",
+    "allow-ai-commit-message",
     "allow-github-auth-status",
     "allow-set-github-token",
     "allow-github-watch",

@@ -268,6 +268,10 @@ export function demoAiSessions(): AiSession[] {
 }
 
 /** Diff del fix di esempio. */
+/** Messaggio di commit "generato" in modalità demo (senza agy). */
+export const DEMO_COMMIT_MESSAGE =
+  "Aggiorna la configurazione del servizio\n\nAllinea le variabili d'ambiente al nuovo registry.";
+
 export const DEMO_AI_DIFF = [
   'diff --git a/Dockerfile b/Dockerfile',
   'index 3c1a2b4..7d9e0f1 100644',

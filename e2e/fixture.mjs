@@ -84,7 +84,8 @@ export function prepareFixture() {
   mkdirSync(parent, { recursive: true });
   const base = mkdtempSync(join(parent, 'archimede-e2e-'));
   const gitConfig = join(base, 'gitconfig');
-  writeFileSync(gitConfig, '');
+  // Identità per i commit fatti dall'app (Commit e push); nessun'altra configurazione.
+  writeFileSync(gitConfig, '[user]\n\tname = Archimede E2E\n\temail = e2e@archimede.invalid\n');
   const gitEnv = {
     ...process.env,
     GIT_CONFIG_NOSYSTEM: '1',

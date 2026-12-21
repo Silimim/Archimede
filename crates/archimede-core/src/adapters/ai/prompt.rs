@@ -1,8 +1,11 @@
-//! Template del prompt (§9.3) e schema dell'output strutturato.
+//! Template del prompt (§9.3), del messaggio di commit e schemi dell'output strutturato.
 //!
-//! Il prompt non contiene il report: indica dove leggerlo (i file sono copiati in una
-//! cartella della sessione, leggibile dall'agente). Così il prompt resta corto e il
-//! contenuto dei log non passa negli argomenti del processo.
+//! Il prompt dell'analisi non contiene il report: indica dove leggerlo (i file sono
+//! copiati in una cartella della sessione, leggibile dall'agente). Così il prompt resta
+//! corto e il contenuto dei log non passa negli argomenti del processo.
+//!
+//! Il prompt del messaggio di commit invece contiene il diff (già redatto e limitato):
+//! una sola risposta, senza letture né altri turni, è ciò che consuma meno quota.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -11,6 +14,98 @@ use super::{AiDiagnosis, AiMode};
 
 /// Schema JSON dell'output strutturato (`--json-schema`): la card del pannello AI.
 pub const DIAGNOSIS_SCHEMA: &str = r#"{"type":"object","properties":{"rootCause":{"type":"string","description":"Causa radice del fallimento"},"files":{"type":"array","items":{"type":"string"},"description":"File coinvolti, relativi al repository (con la riga se nota)"},"proposedFix":{"type":"string","description":"Correzione proposta o, in modalità fix, modifiche fatte"},"confidence":{"type":"string","enum":["bassa","media","alta"]}},"required":["rootCause","files","proposedFix","confidence"]}"#;
+
+/// Schema JSON del messaggio di commit (`--json-schema`).
+pub const COMMIT_SCHEMA: &str = r#"{"type":"object","properties":{"subject":{"type":"string","description":"Oggetto del commit: una riga, al massimo 72 caratteri, all'imperativo, senza punto finale"},"body":{"type":"string","description":"Corpo facoltativo: cosa cambia e perché, righe di al massimo 72 caratteri; stringa vuota se l'oggetto basta"}},"required":["subject","body"]}"#;
+
+/// Lunghezza massima del diff nel prompt del messaggio di commit (caratteri): il prompt
+/// passa negli argomenti del processo (limite di Windows: 32 767 caratteri in tutto).
+pub const COMMIT_DIFF_MAX_CHARS: usize = 14_000;
+
+/// Dati del prompt del messaggio di commit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommitPromptInput {
+    /// Nome del servizio.
+    pub service: String,
+    /// Branch corrente.
+    pub branch: Option<String>,
+    /// `git diff --stat` di tutte le modifiche (anche quelle tagliate dal diff).
+    pub stat: String,
+    /// Diff (già redatto e limitato).
+    pub diff: String,
+    /// Il diff è stato tagliato.
+    pub truncated: bool,
+    /// File non tracciati che entreranno nel commit, con l'inizio del contenuto.
+    pub untracked: Vec<(String, Option<String>)>,
+    /// Oggetti degli ultimi commit (lingua e convenzioni del repository).
+    pub recent_subjects: Vec<String>,
+}
+
+/// Il prompt per il messaggio di commit.
+pub fn build_commit_prompt(input: &CommitPromptInput) -> String {
+    let mut p = String::new();
+    let _ = writeln!(
+        p,
+        "Scrivi il messaggio di commit per le modifiche qui sotto del servizio \"{}\"{}.",
+        input.service,
+        input
+            .branch
+            .as_deref()
+            .map(|b| format!(" (branch {b})"))
+            .unwrap_or_default()
+    );
+    p.push_str(
+        "Non usare strumenti e non leggere file: tutto quello che serve è in questo messaggio. \
+         Rispondi solo con l'oggetto JSON richiesto.\n",
+    );
+    p.push_str(
+        "Regole: oggetto di una riga (al massimo 72 caratteri) che dice cosa cambia, senza \
+         punto finale; corpo facoltativo e breve con il perché, vuoto se l'oggetto basta. \
+         Non inventare modifiche che non vedi nel diff.\n",
+    );
+    if input.recent_subjects.is_empty() {
+        p.push_str("Scrivi in italiano.\n");
+    } else {
+        p.push_str(
+            "Usa la stessa lingua e le stesse convenzioni (prefissi, maiuscole, tempo dei \
+             verbi) degli ultimi commit del repository:\n",
+        );
+        for subject in &input.recent_subjects {
+            let _ = writeln!(p, "- {subject}");
+        }
+    }
+    let _ = writeln!(
+        p,
+        "\nRiepilogo (git diff --stat):\n{}",
+        input.stat.trim_end()
+    );
+    if !input.untracked.is_empty() {
+        p.push_str("\nFile nuovi (non ancora tracciati):\n");
+        for (path, head) in &input.untracked {
+            match head {
+                Some(head) => {
+                    let _ = writeln!(p, "--- {path} (inizio)\n{}", head.trim_end());
+                }
+                None => {
+                    let _ = writeln!(p, "--- {path}");
+                }
+            }
+        }
+    }
+    if !input.diff.trim().is_empty() {
+        let _ = writeln!(
+            p,
+            "\nDiff{}:\n{}",
+            if input.truncated {
+                " (tagliato: il riepilogo sopra elenca tutti i file)"
+            } else {
+                ""
+            },
+            input.diff.trim_end()
+        );
+    }
+    p
+}
 
 /// Un errore da analizzare.
 #[derive(Debug, Clone, PartialEq, Eq)]

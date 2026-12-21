@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 use archimede_core::Database;
 use archimede_core::engine::model::{
-    DirtyPolicy, ExecutionPolicy, JobRequest, JobStatus, JobSummary, MissingBranchPolicy,
-    ResolvedNode, ServiceRef, ServiceResolver, StepStatus,
+    CommitOptions, DirtyPolicy, ExecutionPolicy, JobRequest, JobStatus, JobSummary,
+    MissingBranchPolicy, ResolvedNode, ServiceCommitMessage, ServiceRef, ServiceResolver,
+    StepStatus,
 };
 use archimede_core::engine::{Engine, EngineConfig, EngineEvent, EngineSink};
 use archimede_core::errors::codes;
@@ -1040,6 +1041,7 @@ async fn push_publishes_local_commits_and_never_forces() {
     let push = |set_upstream| JobRequest::Push {
         node_id: "all".into(),
         set_upstream,
+        commit: None,
         policy: None,
     };
 
@@ -1091,6 +1093,7 @@ async fn push_sets_the_upstream_of_a_new_branch_only_on_request() {
         .start(JobRequest::Push {
             node_id: "all".into(),
             set_upstream: false,
+            commit: None,
             policy: None,
         })
         .await;
@@ -1101,6 +1104,7 @@ async fn push_sets_the_upstream_of_a_new_branch_only_on_request() {
         .start(JobRequest::Push {
             node_id: "all".into(),
             set_upstream: true,
+            commit: None,
             policy: None,
         })
         .await
@@ -1138,6 +1142,7 @@ async fn push_declined_by_a_server_hook_is_classified() {
         .start(JobRequest::Push {
             node_id: "all".into(),
             set_upstream: false,
+            commit: None,
             policy: None,
         })
         .await
@@ -1145,4 +1150,151 @@ async fn push_declined_by_a_server_hook_is_classified() {
     let done = finished(&events, &job.id).await;
     assert_eq!(error_code(&done, "svc1"), codes::GIT_PUSH_DECLINED);
     assert_eq!(git(&fx.origin(1), &["rev-parse", "main"]), before);
+}
+
+fn commit_push(message: Option<&str>, include_untracked: bool) -> JobRequest {
+    JobRequest::Push {
+        node_id: "all".into(),
+        set_upstream: false,
+        commit: Some(CommitOptions {
+            messages: message
+                .map(|m| ServiceCommitMessage {
+                    service_id: "svc1".into(),
+                    message: m.into(),
+                })
+                .into_iter()
+                .collect(),
+            include_untracked,
+        }),
+        policy: None,
+    }
+}
+
+fn executable_hook(path: &Path, script: &str) {
+    write(path, script);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commit_and_push_publishes_the_changes() {
+    let fx = Fixture::new(1);
+    let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+    write(&fx.repo(1).join("README.md"), "modificato\n");
+    write(&fx.repo(1).join("nuovo.txt"), "nuovo\n");
+
+    // Senza messaggio il preflight blocca il servizio, senza toccare nulla.
+    let plan = engine.plan(commit_push(None, true)).await.unwrap();
+    assert_eq!(plan.runnable, 0);
+    assert!(matches!(
+        &plan.services[0].outcome,
+        archimede_core::engine::model::PlannedOutcome::Fail { error }
+            if error.code == codes::GIT_COMMIT_MESSAGE_MISSING
+    ));
+    // La UI sa comunque quali file entreranno nel commit (per mostrare il campo).
+    let commit = plan.services[0].commit.as_ref().unwrap();
+    assert_eq!(commit.files, vec!["README.md", "nuovo.txt"]);
+    assert_eq!(commit.untracked_excluded, 0);
+
+    // Senza i non tracciati: commit delle sole modifiche ai file tracciati.
+    let plan = engine
+        .plan(commit_push(Some("Aggiorna il README"), false))
+        .await
+        .unwrap();
+    assert_eq!(plan.runnable, 1);
+    assert!(
+        plan.services[0]
+            .checks
+            .iter()
+            .any(|c| c.id == "untracked" && c.message.contains("nuovo.txt"))
+    );
+
+    let job = engine
+        .start(commit_push(
+            Some("Aggiorna il README\n\nCon il corpo."),
+            true,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(job.title, "Commit & push · all");
+    let done = finished(&events, &job.id).await;
+    assert_eq!(done.status, JobStatus::Succeeded, "{done:#?}");
+    assert_eq!(done.steps.len(), 2);
+    assert_eq!(done.steps[1].depends_on, vec![done.steps[0].id.clone()]);
+    assert!(
+        done.steps[0]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("Aggiorna il README")
+    );
+    assert_eq!(
+        git(&fx.origin(1), &["rev-parse", "main"]),
+        head(&fx.repo(1))
+    );
+    assert_eq!(
+        git(&fx.repo(1), &["log", "-1", "--format=%B"]).trim(),
+        "Aggiorna il README\n\nCon il corpo."
+    );
+    assert_eq!(git(&fx.repo(1), &["status", "--porcelain"]), "");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commit_rejected_by_a_hook_skips_the_push_and_keeps_the_changes() {
+    let fx = Fixture::new(1);
+    let hook = fx.repo(1).join(".git").join("hooks").join("pre-commit");
+    executable_hook(&hook, "#!/bin/sh\necho \"lint: 2 errori\" >&2\nexit 1\n");
+    write(&fx.repo(1).join("README.md"), "modificato\n");
+    let before = git(&fx.origin(1), &["rev-parse", "main"]);
+    let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+
+    let job = engine
+        .start(commit_push(Some("Aggiorna il README"), false))
+        .await
+        .unwrap();
+    let done = finished(&events, &job.id).await;
+    assert_eq!(done.status, JobStatus::Failed);
+    assert_eq!(error_code(&done, "svc1"), codes::GIT_COMMIT_FAILED);
+    assert_eq!(done.steps[1].status, StepStatus::Skipped);
+    assert_eq!(git(&fx.origin(1), &["rev-parse", "main"]), before);
+    assert!(git(&fx.repo(1), &["status", "--porcelain"]).contains("README.md"));
+
+    // Corretto il problema, "riprova" ripianifica: commit e push dello stesso messaggio.
+    std::fs::remove_file(&hook).unwrap();
+    let retry = engine
+        .start(JobRequest::RetryFailed {
+            job_id: job.id.clone(),
+        })
+        .await
+        .unwrap();
+    let done = finished(&events, &retry.id).await;
+    assert_eq!(done.status, JobStatus::Succeeded, "{done:#?}");
+    assert_eq!(
+        git(&fx.origin(1), &["rev-parse", "main"]),
+        head(&fx.repo(1))
+    );
+    assert_eq!(
+        git(&fx.repo(1), &["log", "-1", "--format=%s"]),
+        "Aggiorna il README"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commit_and_push_without_changes_only_pushes() {
+    let fx = Fixture::new(1);
+    commit_file(&fx.repo(1), "locale.txt", "l\n", "commit locale");
+    let (engine, events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+
+    // Working tree pulito: nessun messaggio richiesto, solo il push.
+    let job = engine.start(commit_push(None, true)).await.unwrap();
+    let done = finished(&events, &job.id).await;
+    assert_eq!(done.status, JobStatus::Succeeded);
+    assert_eq!(done.steps.len(), 1);
+    assert_eq!(
+        git(&fx.origin(1), &["rev-parse", "main"]),
+        head(&fx.repo(1))
+    );
 }

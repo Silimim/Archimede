@@ -36,6 +36,7 @@ describe('Docker nella UI', () => {
       currentBranch: 'main',
       dirty: false,
       willStash: false,
+      commit: null,
       checks: [],
       images,
       outcome:
