@@ -296,6 +296,14 @@ fn matches_head(
     if !meta.file_type().is_file() || !entry.mode().is_blob() {
         return false;
     }
+    // Con `core.filemode` anche il bit di esecuzione conta: `git add` lo metterebbe in stage.
+    let filemode = repo
+        .config_snapshot()
+        .boolean("core.filemode")
+        .unwrap_or(cfg!(unix));
+    if filemode && entry.mode().is_executable() != is_executable(&meta) {
+        return false;
+    }
     let Ok(file) = std::fs::File::open(&full) else {
         return false;
     };
@@ -311,6 +319,17 @@ fn matches_head(
     };
     read && gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &data)
         .is_ok_and(|id| id == entry.object_id())
+}
+
+#[cfg(unix)]
+fn is_executable(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_meta: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// `origin/feature/x` → remote `origin`, branch `feature/x` (il remote più lungo che

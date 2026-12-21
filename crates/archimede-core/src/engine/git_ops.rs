@@ -43,7 +43,8 @@ pub(crate) async fn execute(
         StepAction::GitCommit {
             message,
             include_untracked,
-        } => commit(ctx, message, *include_untracked).await,
+            branch,
+        } => commit(ctx, message, *include_untracked, branch.as_deref()).await,
         StepAction::GitPush {
             source,
             remote,
@@ -191,12 +192,24 @@ async fn commit(
     ctx: &StepContext,
     message: &str,
     include_untracked: bool,
+    branch: Option<&str>,
 ) -> Result<Option<String>, OpError> {
     let message = message.trim();
     if message.is_empty() {
         return Err(OpError::new(codes::GIT_COMMIT_MESSAGE_MISSING));
     }
     ensure_unlocked(ctx).await?;
+    // Il push pubblica il branch del preflight: il commit deve finire lì, altrimenti
+    // resterebbe su un altro branch senza essere pubblicato.
+    if let Some(expected) = branch {
+        let repo = inspect_repo(ctx).await?;
+        if repo.detached || repo.branch.as_deref() != Some(expected) {
+            let current = repo.branch.as_deref().unwrap_or("HEAD staccato");
+            return Err(OpError::new(codes::GIT_COMMIT_FAILED).with_detail(format!(
+                "il branch è cambiato dopo il preflight ({expected} → {current}): nessun commit fatto"
+            )));
+        }
+    }
     let add: &[&str] = if include_untracked {
         &["add", "-A"]
     } else {
@@ -213,6 +226,7 @@ async fn commit(
                 "--quiet",
                 "--no-ext-diff",
                 "--no-textconv",
+                "--ignore-submodules=none",
             ],
             false,
         )

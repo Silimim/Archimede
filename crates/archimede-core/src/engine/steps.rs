@@ -77,6 +77,10 @@ pub enum StepAction {
         message: String,
         /// Comprende i file non tracciati.
         include_untracked: bool,
+        /// Branch visto dal preflight, lo stesso che il push pubblica: se HEAD si è spostato
+        /// il commit non parte. Assente (job del journal precedenti): nessun controllo.
+        #[serde(default)]
+        branch: Option<String>,
     },
     /// `git push -- <remote> refs/heads/<source>:refs/heads/<branch>` (mai forzato).
     GitPush {

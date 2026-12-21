@@ -388,8 +388,10 @@ Il job ha due step per servizio, `Commit` e `Push`, e il push parte solo se il c
 riuscito.
 
 - **Commit**: `git add -A` (con «includi i file non tracciati», il default) o `git add -u`,
-  poi `git commit -m <messaggio>`; gli hook del repository restano attivi. «Niente da
-  committare» si decide dall'indice dopo `git add` (`git diff --cached --quiet`), mai dal
+  poi `git commit -m <messaggio>`; gli hook del repository restano attivi. Il commit parte
+  solo se HEAD è ancora sul branch del preflight, lo stesso che il push pubblica
+  (altrimenti `GIT_COMMIT_FAILED`, nessun commit). «Niente da committare» si decide
+  dall'indice dopo `git add` (`git diff --cached --quiet --ignore-submodules=none`), mai dal
   testo di `git commit`: un hook che fallisce resta un fallimento. Il preflight legge
   le modifiche con gix (file tracciati e non tracciati, senza processi; un file in stage e
   poi riportato com'era in HEAD non conta) e mostra i file che entreranno nel commit; un servizio con modifiche e senza messaggio è bloccato
@@ -404,8 +406,9 @@ riuscito.
   convenzioni del repository); il contenuto di `.env`, chiavi e certificati (nomi senza
   distinzione di maiuscole) e dei link simbolici non viene mai mandato, il resto passa dalla
   redazione dei segreti (§8.5) e il diff è tagliato a 14 000 caratteri. I comandi git di
-  lettura girano con `--no-ext-diff --no-textconv` (nessun programma configurato nel
-  repository). Il prompt intero ha un tetto sulla riga di comando (20 000, contando UTF-16
+  lettura girano con `--no-ext-diff --no-textconv` (niente driver di diff esterni né
+  `textconv`; i filtri `clean` configurati nel repository restano attivi, come per ogni
+  comando git). Il prompt intero ha un tetto sulla riga di comando (20 000, contando UTF-16
   ed escape; il limite di Windows è 32 767): oltre, si tolgono anteprime, metà del diff alla
   volta, file nuovi, riepilogo e commit recenti. Tutto è **nel prompt**: una sola risposta, `--mode plan`, *deny* su
   `read_file(*)`, `write_file(*)`, `command(*)`, rete e MCP, output `--json-schema`

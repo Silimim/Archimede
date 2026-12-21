@@ -1334,6 +1334,31 @@ async fn a_staged_change_undone_in_the_worktree_is_not_committed() {
     );
 }
 
+/// Contenuto riportato com'era ma con il bit di esecuzione: `git add -u` lo metterebbe in
+/// stage, quindi resta una modifica da committare.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_undone_change_with_a_new_file_mode_is_still_committed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = Fixture::new(1);
+    let readme = fx.repo(1).join("README.md");
+    let original = std::fs::read_to_string(&readme).unwrap();
+    write(&readme, "in stage\n");
+    git(&fx.repo(1), &["add", "README.md"]);
+    write(&readme, &original);
+    std::fs::set_permissions(&readme, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&fx.repo(1), &["config", "core.filemode", "true"]);
+    let (engine, _events) = open_engine(&fx, Database::open_in_memory().unwrap(), fast_config());
+
+    let plan = engine.plan(commit_push(None, false)).await.unwrap();
+    let commit = plan.services[0]
+        .commit
+        .as_ref()
+        .expect("modifica da committare");
+    assert_eq!(commit.files, vec!["README.md"]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn commit_on_a_new_upstream_checks_the_existing_remote_branch() {
     let fx = Fixture::new(1);

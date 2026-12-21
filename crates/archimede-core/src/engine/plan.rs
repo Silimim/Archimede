@@ -357,6 +357,7 @@ fn plan_commit(
     draft: &mut ServiceDraft,
     service: &ServiceRef,
     commit: &CommitOptions,
+    branch: &str,
 ) -> Result<Option<PlannedStep>, OpError> {
     let changes = match working_changes(std::path::Path::new(&service.path)) {
         Ok(changes) => changes,
@@ -417,6 +418,7 @@ fn plan_commit(
         action: StepAction::GitCommit {
             message: message.to_owned(),
             include_untracked: commit.include_untracked,
+            branch: Some(branch.to_owned()),
         },
         after_previous: false,
         key: None,
@@ -509,7 +511,7 @@ fn plan_push(
         );
     }
     let commit_step = match commit {
-        Some(commit) => match plan_commit(&mut draft, service, commit) {
+        Some(commit) => match plan_commit(&mut draft, service, commit, &branch) {
             Ok(step) => step,
             Err(error) => return draft.fail("commit", error),
         },

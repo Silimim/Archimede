@@ -11,8 +11,8 @@
 //!
 //! I file che contengono di solito segreti (`.env`, chiavi, senza distinguere maiuscole e
 //! minuscole) compaiono nel riepilogo ma non nel diff; dei file nuovi non si leggono mai i
-//! link simbolici. I comandi git girano senza driver esterni né `textconv`, così la lettura
-//! non esegue programmi configurati nel repository. Il prompt intero resta entro
+//! link simbolici. I comandi git girano senza driver di diff esterni né `textconv`; i filtri
+//! `clean` configurati nel repository possono comunque essere eseguiti da git. Il prompt intero resta entro
 //! [`COMMIT_PROMPT_MAX_COST`]: oltre, si tolgono anteprime, diff ed elenchi.
 
 use std::path::{Path, PathBuf};

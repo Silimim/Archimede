@@ -200,11 +200,13 @@
     generating = { ...generating, [id]: true };
     generateErrors = Object.fromEntries(Object.entries(generateErrors).filter(([k]) => k !== id));
     const revision = edits[id] ?? 0;
-    const r = await ai.commitMessage(id, includeUntracked);
+    const untracked = includeUntracked;
+    const r = await ai.commitMessage(id, untracked);
     if (request !== req) return;
     generating = { ...generating, [id]: false };
-    if (r.ok && (edits[id] ?? 0) !== revision) {
-      // L'utente ha scritto nel frattempo: il suo testo vince.
+    if (r.ok && ((edits[id] ?? 0) !== revision || includeUntracked !== untracked)) {
+      // L'utente ha scritto nel frattempo (il suo testo vince) o ha cambiato i file del
+      // commit (il messaggio descriverebbe altro): la proposta si scarta.
       return;
     }
     if (r.ok) {
